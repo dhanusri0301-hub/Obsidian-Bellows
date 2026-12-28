@@ -20,17 +20,235 @@
   const canvas = document.getElementById('game-canvas');
   const ctx = canvas.getContext('2d');
 
-  // HiDPI backing store while keeping physics & drawing in 1200x700 world units
+  // Full-viewport HiDPI backing store with centered 1200x700 physics coordinate mapping
+  const view = { w: 1200, h: 700, scale: 1, ox: 0, oy: 0, dpr: 1 };
+  let quarryCache = null;
+
+  function buildQuarryCache(w, h) {
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.round(w));
+    off.height = Math.max(1, Math.round(h));
+    const q = off.getContext('2d');
+
+    // 1. Deep caldera sky fading from indigo-obsidian to warm quarry haze
+    const sky = q.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#070b13');
+    sky.addColorStop(0.28, '#0c1522');
+    sky.addColorStop(0.56, '#141720');
+    sky.addColorStop(0.82, '#2a1618');
+    sky.addColorStop(1, '#581d0d');
+    q.fillStyle = sky;
+    q.fillRect(0, 0, w, h);
+
+    // Subtle cool cyan skylight opening at the top of the quarry caldera
+    const topGlow = q.createRadialGradient(w * 0.5, -h * 0.08, 10, w * 0.5, h * 0.16, Math.max(w, h) * 0.58);
+    topGlow.addColorStop(0, 'rgba(92, 240, 224, 0.2)');
+    topGlow.addColorStop(0.45, 'rgba(28, 86, 102, 0.12)');
+    topGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    q.fillStyle = topGlow;
+    q.fillRect(0, 0, w, h);
+
+    // Warm molten bounce glow from the deep quarry pit floor
+    const botGlow = q.createRadialGradient(w * 0.5, h * 1.05, 20, w * 0.5, h * 0.94, Math.max(w, h) * 0.65);
+    botGlow.addColorStop(0, 'rgba(255, 112, 32, 0.42)');
+    botGlow.addColorStop(0.48, 'rgba(182, 48, 18, 0.2)');
+    botGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    q.fillStyle = botGlow;
+    q.fillRect(0, 0, w, h);
+
+    // 2. Diagonal soft caldera light shafts cutting through quarry haze
+    q.save();
+    for (let i = 0; i < 4; i++) {
+      const rx = w * (0.2 + i * 0.2);
+      const shaft = q.createLinearGradient(rx, 0, rx + w * 0.14, h * 0.78);
+      shaft.addColorStop(0, i % 2 === 0 ? 'rgba(128, 255, 236, 0.055)' : 'rgba(255, 210, 150, 0.032)');
+      shaft.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      q.fillStyle = shaft;
+      q.beginPath();
+      q.moveTo(rx - w * 0.035, 0);
+      q.lineTo(rx + w * 0.055, 0);
+      q.lineTo(rx + w * 0.21, h * 0.85);
+      q.lineTo(rx + w * 0.07, h * 0.85);
+      q.closePath();
+      q.fill();
+    }
+    q.restore();
+
+    // Deterministic pseudo-random helper so quarry facets stay crisp & consistent
+    let seed = 42071;
+    const prand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // Helper: draw a faceted obsidian volcanic-glass polygon with specular edge sheen
+    function drawFacetPoly(pts, baseColor, rimTop, rimHot, sheenAlpha) {
+      q.beginPath();
+      pts.forEach(([px, py], i) => {
+        if (i === 0) q.moveTo(px, py);
+        else q.lineTo(px, py);
+      });
+      q.closePath();
+      q.fillStyle = baseColor;
+      q.fill();
+
+      // Internal angular obsidian cleavage facets
+      let cx = 0, cy = 0;
+      for (const [px, py] of pts) { cx += px; cy += py; }
+      cx /= pts.length;
+      cy = (cy / pts.length) * 0.92;
+
+      for (let i = 0; i < pts.length; i++) {
+        const [ax, ay] = pts[i];
+        const [bx, by] = pts[(i + 1) % pts.length];
+        if (Math.hypot(bx - ax, by - ay) < 18) continue;
+        const facetTone = prand();
+        q.beginPath();
+        q.moveTo(ax, ay);
+        q.lineTo(bx, by);
+        q.lineTo(cx + (prand() - 0.5) * 42, cy + (prand() - 0.5) * 34);
+        q.closePath();
+        if (facetTone > 0.72) {
+          q.fillStyle = `rgba(116, 232, 224, ${sheenAlpha * (0.65 + facetTone * 0.45)})`;
+        } else if (facetTone > 0.46) {
+          q.fillStyle = `rgba(255, 134, 52, ${sheenAlpha * 0.55})`;
+        } else {
+          q.fillStyle = `rgba(0, 0, 0, ${0.18 + facetTone * 0.28})`;
+        }
+        q.fill();
+      }
+
+      // Crisp vitric fracture rim lines
+      q.strokeStyle = rimTop;
+      q.lineWidth = 1.25;
+      q.beginPath();
+      q.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < Math.min(pts.length, Math.ceil(pts.length * 0.65)); i++) {
+        q.lineTo(pts[i][0], pts[i][1]);
+      }
+      q.stroke();
+
+      if (rimHot) {
+        q.strokeStyle = rimHot;
+        q.lineWidth = 1;
+        q.beginPath();
+        for (let i = Math.floor(pts.length * 0.5); i < pts.length; i++) {
+          if (i === Math.floor(pts.length * 0.5)) q.moveTo(pts[i][0], pts[i][1]);
+          else q.lineTo(pts[i][0], pts[i][1]);
+        }
+        q.stroke();
+      }
+    }
+
+    // 3. Distant volcanic glass spires & quarry rim silhouette
+    const backPts = [[0, h]];
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const tx = (i / steps) * w;
+      const dip = 1 - Math.sin((i / steps) * Math.PI); // deeper valley in center
+      const ty = h * (0.28 + (1 - dip) * 0.22 - prand() * 0.14);
+      backPts.push([tx, ty]);
+    }
+    backPts.push([w, h]);
+    drawFacetPoly(backPts, '#0c121b', 'rgba(98, 224, 214, 0.22)', 'rgba(255, 118, 42, 0.14)', 0.08);
+
+    // 4. Stepped volcanic glass quarry terraces (left wall)
+    drawFacetPoly(
+      [[0, h * 0.08], [w * 0.17, h * 0.16], [w * 0.23, h * 0.31], [w * 0.14, h * 0.44], [w * 0.24, h * 0.6], [w * 0.18, h * 0.78], [w * 0.08, h], [0, h]],
+      '#0b1018', 'rgba(118, 250, 232, 0.38)', 'rgba(255, 128, 46, 0.3)', 0.14
+    );
+    drawFacetPoly(
+      [[0, h * 0.26], [w * 0.12, h * 0.32], [w * 0.16, h * 0.49], [w * 0.09, h * 0.64], [w * 0.15, h * 0.84], [w * 0.05, h], [0, h]],
+      '#080b12', 'rgba(148, 255, 240, 0.45)', 'rgba(255, 148, 56, 0.36)', 0.18
+    );
+
+    // 5. Stepped volcanic glass quarry terraces (right wall)
+    drawFacetPoly(
+      [[w, h * 0.06], [w * 0.82, h * 0.15], [w * 0.77, h * 0.29], [w * 0.86, h * 0.45], [w * 0.76, h * 0.62], [w * 0.83, h * 0.81], [w * 0.92, h], [w, h]],
+      '#0b1018', 'rgba(118, 250, 232, 0.38)', 'rgba(255, 128, 46, 0.3)', 0.14
+    );
+    drawFacetPoly(
+      [[w, h * 0.28], [w * 0.88, h * 0.36], [w * 0.84, h * 0.54], [w * 0.91, h * 0.69], [w * 0.86, h * 0.87], [w * 0.96, h], [w, h]],
+      '#080b12', 'rgba(148, 255, 240, 0.45)', 'rgba(255, 148, 56, 0.36)', 0.18
+    );
+
+    // 6. Sharp basaltic glass shard monoliths framing the quarry floor
+    drawFacetPoly(
+      [[w * 0.27, h], [w * 0.31, h * 0.64], [w * 0.35, h * 0.49], [w * 0.38, h * 0.68], [w * 0.42, h]],
+      '#0e141f', 'rgba(110, 238, 224, 0.24)', 'rgba(255, 118, 42, 0.26)', 0.12
+    );
+    drawFacetPoly(
+      [[w * 0.58, h], [w * 0.63, h * 0.61], [w * 0.67, h * 0.44], [w * 0.71, h * 0.66], [w * 0.75, h]],
+      '#0e141f', 'rgba(110, 238, 224, 0.24)', 'rgba(255, 118, 42, 0.26)', 0.12
+    );
+
+    // 7. Etched horizontal quarry bench strata lines (quarried step cuts!)
+    q.save();
+    for (let i = 0; i < 6; i++) {
+      const sy = h * (0.2 + i * 0.115);
+      q.strokeStyle = i % 2 === 0 ? 'rgba(128, 238, 226, 0.08)' : 'rgba(255, 146, 72, 0.07)';
+      q.lineWidth = 1;
+      q.beginPath();
+      q.moveTo(0, sy);
+      q.lineTo(w * (0.18 + prand() * 0.08), sy + (prand() - 0.5) * 8);
+      q.moveTo(w, sy - 6);
+      q.lineTo(w * (0.82 - prand() * 0.08), sy + (prand() - 0.5) * 8);
+      q.stroke();
+    }
+    q.restore();
+
+    // 8. Fine glittering volcanic glass micro-facets across the cliffs
+    q.save();
+    for (let i = 0; i < 42; i++) {
+      const side = i % 2 === 0 ? prand() * 0.21 : 0.79 + prand() * 0.21;
+      const sx = side * w;
+      const sy = h * (0.1 + prand() * 0.8);
+      const sw = 12 + prand() * 36;
+      const sh = 10 + prand() * 28;
+      q.fillStyle = prand() > 0.35
+        ? `rgba(140, 255, 240, ${0.03 + prand() * 0.09})`
+        : `rgba(255, 152, 74, ${0.03 + prand() * 0.08})`;
+      q.beginPath();
+      q.moveTo(sx, sy);
+      q.lineTo(sx + sw, sy - sh * 0.35);
+      q.lineTo(sx + sw * 0.55, sy + sh);
+      q.closePath();
+      q.fill();
+    }
+    q.restore();
+
+    return off;
+  }
+
   function syncCanvasResolution() {
+    const w = Math.max(320, window.innerWidth);
+    const h = Math.max(240, window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(WORLD_W * dpr);
-    canvas.height = Math.round(WORLD_H * dpr);
+    view.w = w;
+    view.h = h;
+    view.dpr = dpr;
+
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Reserve subtle breathing room for the floating top HUD & bottom hint strip
+    const topPad = 70;
+    const botPad = 42;
+    const availH = Math.max(200, h - topPad - botPad);
+    const scale = Math.min(w / WORLD_W, availH / WORLD_H);
+    view.scale = scale;
+    view.ox = (w - WORLD_W * scale) * 0.5;
+    view.oy = topPad + (availH - WORLD_H * scale) * 0.5;
+
+    quarryCache = buildQuarryCache(w, h);
   }
   syncCanvasResolution();
   window.addEventListener('resize', syncCanvasResolution);
 
   const ui = {
+    hudBar: document.getElementById('hud-bar'),
+    hintBanner: document.getElementById('hint-banner'),
     levelLabel: document.getElementById('level-label'),
     blastCount: document.getElementById('blast-count'),
     parLabel: document.getElementById('par-label'),
@@ -40,6 +258,8 @@
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
     btnAudio: document.getElementById('btn-audio'),
+    btnFullscreen: document.getElementById('btn-fullscreen'),
+    btnTitleFullscreen: document.getElementById('btn-title-fullscreen'),
     btnPause: document.getElementById('btn-pause'),
     sandboxBar: document.getElementById('sandbox-bar'),
     btnClearSandbox: document.getElementById('btn-clear-sandbox'),
@@ -818,6 +1038,8 @@
       ui.overlayStart.classList.add('hidden');
       ui.overlayWin.classList.add('hidden');
       ui.overlayPause.classList.add('hidden');
+      ui.hudBar.classList.remove('is-title-hidden');
+      ui.hintBanner.classList.remove('is-title-hidden');
     }
   }
 
@@ -1968,73 +2190,110 @@
   }
 
   // ── Rendering ──────────────────────────────────────────────────────────
-  function drawBackground() {
-    // Deep volcanic cavern gradient
-    const bg = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-    bg.addColorStop(0, '#120c16');
-    bg.addColorStop(0.55, '#19101a');
-    bg.addColorStop(0.86, '#2d1314');
-    bg.addColorStop(1, '#5d1d0c');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+  function drawQuarryBackdrop() {
+    // Full-bleed cached volcanic glass quarry across entire viewport
+    if (quarryCache) {
+      ctx.drawImage(quarryCache, 0, 0, view.w, view.h);
+    } else {
+      ctx.fillStyle = '#090b12';
+      ctx.fillRect(0, 0, view.w, view.h);
+    }
 
-    // Subtle cavern glow behind crucible
+    // Pulsing magma fissure veins running along the quarry walls
+    const pulse = 0.22 + Math.sin(state.time * 1.9) * 0.08;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 102, 32, ${pulse})`;
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = '#ff6a1e';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(view.w * 0.17, view.h * 0.16);
+    ctx.lineTo(view.w * 0.14, view.h * 0.44);
+    ctx.lineTo(view.w * 0.18, view.h * 0.78);
+    ctx.moveTo(view.w * 0.82, view.h * 0.15);
+    ctx.lineTo(view.w * 0.86, view.h * 0.45);
+    ctx.lineTo(view.w * 0.83, view.h * 0.81);
+    ctx.stroke();
+
+    // Subtle shimmering teal glass highlights drifting along obsidian edges
+    const shimmer = 0.16 + Math.sin(state.time * 2.4 + 1.2) * 0.08;
+    ctx.strokeStyle = `rgba(112, 252, 234, ${shimmer})`;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = '#4cf2d6';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.moveTo(view.w * 0.12, view.h * 0.32);
+    ctx.lineTo(view.w * 0.16, view.h * 0.49);
+    ctx.moveTo(view.w * 0.88, view.h * 0.36);
+    ctx.lineTo(view.w * 0.84, view.h * 0.54);
+    ctx.moveTo(view.w * 0.35, view.h * 0.49);
+    ctx.lineTo(view.w * 0.31, view.h * 0.64);
+    ctx.moveTo(view.w * 0.67, view.h * 0.44);
+    ctx.lineTo(view.w * 0.63, view.h * 0.61);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBackground() {
+    // Subtle cyan crucible glow inside the world chamber
     if (state.crucible) {
       const cr = state.crucible;
-      const cg = ctx.createRadialGradient(cr.x, cr.y, 14, cr.x, cr.y, 260);
-      cg.addColorStop(0, `rgba(56, 242, 200, ${0.14 + cr.glow * 0.14})`);
-      cg.addColorStop(1, 'rgba(56, 242, 200, 0)');
+      const cg = ctx.createRadialGradient(cr.x, cr.y, 14, cr.x, cr.y, 290);
+      cg.addColorStop(0, `rgba(76, 242, 214, ${0.16 + cr.glow * 0.16})`);
+      cg.addColorStop(1, 'rgba(76, 242, 214, 0)');
       ctx.fillStyle = cg;
       ctx.fillRect(0, 0, WORLD_W, WORLD_H);
     }
 
-    // Parallax obsidian mountain silhouettes inside the cavern
-    ctx.fillStyle = '#0e0911';
-    ctx.beginPath();
-    ctx.moveTo(0, WORLD_H);
-    ctx.lineTo(0, 390);
-    ctx.lineTo(130, 310);
-    ctx.lineTo(290, 415);
-    ctx.lineTo(440, 250);
-    ctx.lineTo(610, 360);
-    ctx.lineTo(790, 230);
-    ctx.lineTo(950, 355);
-    ctx.lineTo(1110, 280);
-    ctx.lineTo(WORLD_W, 370);
-    ctx.lineTo(WORLD_W, WORLD_H);
-    ctx.closePath();
-    ctx.fill();
-
-    // Subtle glowing magma veins etched in background
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 92, 28, ${0.11 + Math.sin(state.time * 1.6) * 0.03})`;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(130, 310);
-    ctx.lineTo(165, 385);
-    ctx.lineTo(148, 465);
-    ctx.moveTo(440, 250);
-    ctx.lineTo(418, 340);
-    ctx.lineTo(455, 420);
-    ctx.moveTo(790, 230);
-    ctx.lineTo(820, 325);
-    ctx.lineTo(800, 420);
-    ctx.stroke();
-    ctx.restore();
-
-    // Ambient floating embers
-    for (const e of state.ambientEmbers) {
-      const flicker = 0.65 + 0.35 * Math.sin(state.time * 4.5 + e.phase);
-      ctx.fillStyle = `rgba(255, 168, 72, ${e.alpha * flicker})`;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
-      ctx.fill();
+    // Floating warm embers & cool shimmering volcanic glass dust motes
+    for (let i = 0; i < state.ambientEmbers.length; i++) {
+      const e = state.ambientEmbers[i];
+      const flicker = 0.6 + 0.4 * Math.sin(state.time * 4.5 + e.phase);
+      if (i % 4 === 0) {
+        // Faceted glass-dust glint
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(state.time * 0.9 + e.phase);
+        ctx.fillStyle = `rgba(148, 255, 240, ${e.alpha * flicker * 0.72})`;
+        const s = e.r * 1.1;
+        ctx.beginPath();
+        ctx.moveTo(0, -s);
+        ctx.lineTo(s * 0.65, 0);
+        ctx.lineTo(0, s);
+        ctx.lineTo(-s * 0.65, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = `rgba(255, 168, 72, ${e.alpha * flicker})`;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    // Cavern stone border frame
-    ctx.strokeStyle = 'rgba(255, 148, 62, 0.16)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, WORLD_W - 8, WORLD_H - 8);
+    // Delicate vitric boundary line marking the active physics arena during gameplay
+    if (state.mode !== 'title') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(118, 242, 224, 0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(4, LAVA_Y);
+      ctx.lineTo(4, 4);
+      ctx.lineTo(WORLD_W - 4, 4);
+      ctx.lineTo(WORLD_W - 4, LAVA_Y);
+      ctx.stroke();
+
+      // Corner glass brackets
+      ctx.strokeStyle = 'rgba(255, 198, 112, 0.52)';
+      ctx.lineWidth = 2.5;
+      const b = 22;
+      ctx.beginPath();
+      ctx.moveTo(4, 4 + b); ctx.lineTo(4, 4); ctx.lineTo(4 + b, 4);
+      ctx.moveTo(WORLD_W - 4 - b, 4); ctx.lineTo(WORLD_W - 4, 4); ctx.lineTo(WORLD_W - 4, 4 + b);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function drawVents() {
@@ -2512,28 +2771,32 @@
 
   function drawLava() {
     ctx.save();
-    // Surface glow above lava
-    const upGlow = ctx.createLinearGradient(0, LAVA_Y - 70, 0, LAVA_Y + 6);
+    const minX = -Math.ceil(view.ox / view.scale) - 80;
+    const maxX = WORLD_W + Math.ceil((view.w - (view.ox + WORLD_W * view.scale)) / view.scale) + 80;
+    const botY = WORLD_H + Math.ceil((view.h - (view.oy + WORLD_H * view.scale)) / view.scale) + 80;
+
+    // Surface glow above lava across entire viewport width
+    const upGlow = ctx.createLinearGradient(0, LAVA_Y - 76, 0, LAVA_Y + 6);
     upGlow.addColorStop(0, 'rgba(255, 72, 18, 0)');
     upGlow.addColorStop(1, 'rgba(255, 112, 32, 0.34)');
     ctx.fillStyle = upGlow;
-    ctx.fillRect(0, LAVA_Y - 70, WORLD_W, 76);
+    ctx.fillRect(minX, LAVA_Y - 76, maxX - minX, 82);
 
-    // Undulating molten slag polygon
+    // Undulating molten slag polygon extending seamlessly edge-to-edge
     ctx.beginPath();
-    ctx.moveTo(0, WORLD_H);
-    for (let x = 0; x <= WORLD_W; x += 24) {
+    ctx.moveTo(minX, botY);
+    for (let x = minX; x <= maxX; x += 26) {
       const wy = LAVA_Y + Math.sin(x * 0.018 + state.time * 2.8) * 5 + Math.cos(x * 0.042 - state.time * 1.9) * 3;
       ctx.lineTo(x, wy);
     }
-    ctx.lineTo(WORLD_W, WORLD_H);
+    ctx.lineTo(maxX, botY);
     ctx.closePath();
 
-    const lg = ctx.createLinearGradient(0, LAVA_Y - 4, 0, WORLD_H);
+    const lg = ctx.createLinearGradient(0, LAVA_Y - 4, 0, botY);
     lg.addColorStop(0, '#ffd468');
-    lg.addColorStop(0.18, '#ff731a');
-    lg.addColorStop(0.55, '#b8250a');
-    lg.addColorStop(1, '#4f0c05');
+    lg.addColorStop(0.14, '#ff731a');
+    lg.addColorStop(0.45, '#b8250a');
+    lg.addColorStop(1, '#360704');
     ctx.fillStyle = lg;
     ctx.fill();
 
@@ -2742,6 +3005,13 @@
 
   function render() {
     ctx.save();
+    // Draw full-screen volcanic glass quarry across entire viewport
+    drawQuarryBackdrop();
+
+    // Transform into centered 1200x700 physics world space
+    ctx.translate(view.ox, view.oy);
+    ctx.scale(view.scale, view.scale);
+
     if (state.shake > 0.2) {
       const sx = (Math.random() - 0.5) * state.shake * 1.4;
       const sy = (Math.random() - 0.5) * state.shake * 1.4;
@@ -2769,8 +3039,8 @@
   function toWorldCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     return {
-      x: ((clientX - rect.left) / rect.width) * WORLD_W,
-      y: ((clientY - rect.top) / rect.height) * WORLD_H,
+      x: (clientX - rect.left - view.ox) / view.scale,
+      y: (clientY - rect.top - view.oy) / view.scale,
     };
   }
 
@@ -2864,6 +3134,8 @@
       loadLevel(state.levelIdx);
     } else if (lower === 'm') {
       toggleAudio();
+    } else if (lower === 'f') {
+      toggleFullscreen();
     } else if (lower === 'p' || e.key === 'Escape') {
       if (state.mode === 'playing') togglePause(true);
       else if (state.mode === 'paused') togglePause(false);
@@ -2885,12 +3157,34 @@
   });
 
   // ── UI Button Wiring ───────────────────────────────────────────────────
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }
+
+  function syncFullscreenUI() {
+    const active = Boolean(document.fullscreenElement);
+    if (ui.btnFullscreen) {
+      ui.btnFullscreen.setAttribute('aria-pressed', String(active));
+      ui.btnFullscreen.textContent = active ? '🡼' : '⛶';
+    }
+    if (ui.btnTitleFullscreen) {
+      ui.btnTitleFullscreen.textContent = active ? 'Exit Fullscreen' : '⛶ Fullscreen';
+    }
+    syncCanvasResolution();
+  }
+
+  document.addEventListener('fullscreenchange', syncFullscreenUI);
+
   function toggleAudio() {
     const next = !audio.enabled;
     audio.setEnabled(next);
     if (next) audio.unlock();
     ui.btnAudio.setAttribute('aria-pressed', String(next));
-    ui.btnAudio.textContent = next ? '🔊 Audio' : '🔇 Muted';
+    ui.btnAudio.textContent = next ? '🔊' : '🔇';
   }
 
   function togglePause(pause) {
@@ -2926,6 +3220,8 @@
   });
 
   ui.btnAudio.addEventListener('click', toggleAudio);
+  ui.btnFullscreen?.addEventListener('click', toggleFullscreen);
+  ui.btnTitleFullscreen?.addEventListener('click', toggleFullscreen);
   ui.btnPause.addEventListener('click', () => {
     if (state.mode === 'playing') togglePause(true);
     else if (state.mode === 'paused') togglePause(false);
