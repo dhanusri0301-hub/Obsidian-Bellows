@@ -884,6 +884,9 @@
     vents: [],
     plates: [],
     airBladders: [],
+    pipePulses: [],
+    vitricBellows: null,
+    forgeAirflow: 0.2,
     particles: [],
     shockwaves: [],
     debris: [],
@@ -1047,6 +1050,14 @@
       inRange: false,
       extra: false,
     }));
+    state.pipePulses = [];
+    state.forgeAirflow = 0.2;
+    state.vitricBellows = {
+      x: Math.min(WORLD_W - 76, def.crucible.x + 86),
+      y: def.crucible.y + 8,
+      pumpPhase: 0,
+      surge: 0,
+    };
     state.particles = [];
     state.shockwaves = [];
     state.debris = [];
@@ -1273,8 +1284,9 @@
   function executeBlast() {
     const ch = state.charge;
     const power = clamp(0.28 + (ch.time / MAX_CHARGE_TIME) * 0.72, 0.28, 1);
+    const overpressure = 1 + Math.max(0, state.forgeAirflow - 0.3) * 0.35;
     const radius = lerp(175, MAX_BLAST_RADIUS, power);
-    const force = lerp(420, MAX_BLAST_FORCE, power);
+    const force = lerp(420, MAX_BLAST_FORCE, power) * overpressure;
 
     audio.playBlast(power);
     state.blasts += 1;
@@ -2275,8 +2287,233 @@
       }
     }
 
-    spawnFloatText(bl.x, bl.y - 38, 'WHOOSH!', '#80ffe8');
+    // Send a pressurized air pulse through the connected glass pipe to the Vitric Edge Bellows!
+    spawnPipePulse(bl, 0.34 * powerMult);
+
+    spawnFloatText(bl.x, bl.y - 38, 'AIR → FORGE', '#80ffe8');
     return true;
+  }
+
+  // ── Connected Vitric Edge Bellows & Glass Conduit Pipes ────────────────
+  function getPipeCurve(bl, vb) {
+    const x0 = bl.x;
+    const y0 = bl.y + 12;
+    const x2 = vb.x - 18;
+    const y2 = vb.y + 12;
+    const cx = (x0 + x2) * 0.5;
+    const cy = clamp(Math.max(y0, y2) + 86, 120, LAVA_Y - 18);
+    return { x0, y0, cx, cy, x2, y2 };
+  }
+
+  function evalQuadBezier(c, t) {
+    const mt = 1 - t;
+    return {
+      x: mt * mt * c.x0 + 2 * mt * t * c.cx + t * t * c.x2,
+      y: mt * mt * c.y0 + 2 * mt * t * c.cy + t * t * c.y2,
+    };
+  }
+
+  function spawnPipePulse(bl, boost = 0.34) {
+    if (!state.vitricBellows) return;
+    state.pipePulses.push({
+      bladder: bl,
+      t: 0,
+      speed: 1.38,
+      boost,
+    });
+  }
+
+  function stepBellowsSystem(dt) {
+    const vb = state.vitricBellows;
+    if (!vb) return;
+
+    // Advance pressurized air pulses traveling along glass conduit pipes
+    for (let i = state.pipePulses.length - 1; i >= 0; i--) {
+      const pp = state.pipePulses[i];
+      pp.t += pp.speed * dt;
+      if (pp.t >= 1) {
+        // Delivered air surge into the connected Vitric Edge Bellows & Forge!
+        state.forgeAirflow = clamp(state.forgeAirflow + pp.boost, 0.18, 1.0);
+        vb.surge = 1.0;
+        state.pipePulses.splice(i, 1);
+
+        audio.playBlast(0.45 + state.forgeAirflow * 0.45);
+        spawnShockwave(vb.x, vb.y - 6, 86 + state.forgeAirflow * 40, 'rgba(76, 242, 214, 0.85)', 4, 0.32);
+        if (state.crucible) {
+          state.crucible.glow = Math.min(1, state.crucible.glow + 0.55);
+          spawnParticles(state.crucible.x, state.crucible.y, 16, {
+            speedMin: 70, speedMax: 240,
+            angleMin: -Math.PI + 0.35, angleMax: -0.35,
+            colors: ['#fff2be', '#ffd068', '#4cf2d6', '#ff7b29'],
+            sizeMin: 2.2, sizeMax: 5.4,
+            lifeMin: 0.3, lifeMax: 0.72,
+            gravity: -140,
+          });
+        }
+        const pct = Math.round(state.forgeAirflow * 100);
+        spawnFloatText(vb.x - 10, vb.y - 54, `AIRFLOW ${pct}%`, pct >= 70 ? '#ffd473' : '#78ffe4');
+      }
+    }
+
+    // Gentle airflow decay back to simmering baseline so pumping stays rewarding
+    const baseAirflow = 0.2;
+    const decayRate = state.forgeAirflow > 0.6 ? 0.09 : 0.055;
+    if (state.forgeAirflow > baseAirflow) {
+      state.forgeAirflow = Math.max(baseAirflow, state.forgeAirflow - decayRate * dt);
+    }
+
+    // Animate Vitric Edge Bellows pumping faster when stoked
+    vb.pumpPhase += dt * (2.4 + state.forgeAirflow * 7.8);
+    vb.surge = Math.max(0, vb.surge - dt * 2.8);
+
+    // Extra lively forge hearth sparks when airflow is high
+    if (state.crucible && state.forgeAirflow > 0.34 && Math.random() < state.forgeAirflow * 0.65) {
+      spawnParticles(state.crucible.x + rand(-24, 24), state.crucible.y - 4, 1, {
+        speedMin: 55 + state.forgeAirflow * 85,
+        speedMax: 130 + state.forgeAirflow * 140,
+        angleMin: -Math.PI * 0.66, angleMax: -Math.PI * 0.34,
+        colors: state.forgeAirflow > 0.72 ? ['#ffffff', '#4cf2d6', '#ffe494'] : ['#ffd068', '#ff8c2b'],
+        sizeMin: 2, sizeMax: 4,
+        lifeMin: 0.28, lifeMax: 0.65,
+        gravity: -110,
+      });
+    }
+  }
+
+  function drawBellowsPipes() {
+    const vb = state.vitricBellows;
+    if (!vb || state.airBladders.length === 0) return;
+
+    ctx.save();
+    for (const bl of state.airBladders) {
+      const curve = getPipeCurve(bl, vb);
+
+      // Outer dark brass pipe casing
+      ctx.strokeStyle = '#1b161d';
+      ctx.lineWidth = 11;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(curve.x0, curve.y0);
+      ctx.quadraticCurveTo(curve.cx, curve.cy, curve.x2, curve.y2);
+      ctx.stroke();
+
+      // Inner translucent vitric glass conduit glow
+      const glowAlpha = 0.22 + state.forgeAirflow * 0.45 + bl.glow * 0.3;
+      ctx.strokeStyle = `rgba(76, 242, 214, ${glowAlpha})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(curve.x0, curve.y0);
+      ctx.quadraticCurveTo(curve.cx, curve.cy, curve.x2, curve.y2);
+      ctx.stroke();
+
+      // Animated dashed airflow streaks rushing toward the forge
+      ctx.save();
+      ctx.strokeStyle = state.forgeAirflow > 0.65
+        ? 'rgba(255, 232, 160, 0.85)'
+        : 'rgba(182, 255, 244, 0.65)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([8, 18]);
+      ctx.lineDashOffset = -state.time * (38 + state.forgeAirflow * 130);
+      ctx.beginPath();
+      ctx.moveTo(curve.x0, curve.y0);
+      ctx.quadraticCurveTo(curve.cx, curve.cy, curve.x2, curve.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Traveling glowing pressurized air pulse packets!
+    for (const pp of state.pipePulses) {
+      const curve = getPipeCurve(pp.bladder, vb);
+      const pt = evalQuadBezier(curve, clamp(pp.t, 0, 1));
+      const pg = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, 18);
+      pg.addColorStop(0, '#ffffff');
+      pg.addColorStop(0.45, '#4cf2d6');
+      pg.addColorStop(1, 'rgba(76, 242, 214, 0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawVitricBellows() {
+    const vb = state.vitricBellows;
+    if (!vb) return;
+    const af = state.forgeAirflow;
+    const pump = Math.sin(vb.pumpPhase) * (0.06 + af * 0.16);
+    const squish = clamp(1 - pump - vb.surge * 0.22, 0.68, 1.12);
+
+    ctx.save();
+    ctx.translate(vb.x, vb.y);
+
+    // Radiant forge draft glow behind the bellows unit
+    const halo = ctx.createRadialGradient(0, -10, 6, 0, -10, 64 + af * 34);
+    halo.addColorStop(0, af > 0.65 ? `rgba(255, 208, 112, ${0.3 + af * 0.25})` : `rgba(76, 242, 214, ${0.18 + af * 0.22})`);
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, -10, 64 + af * 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Feed nozzle pipe directly into the Crucible / Forge on the left
+    ctx.fillStyle = '#25212a';
+    ctx.strokeStyle = af > 0.6 ? '#ffd070' : '#4cf2d6';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-46, -6, 30, 14);
+    ctx.strokeRect(-46, -6, 30, 14);
+
+    // Faceted Obsidian & Brass Vitric Edge Bellows frame
+    ctx.fillStyle = '#141a24';
+    ctx.strokeStyle = vb.surge > 0.15 ? '#ffffff' : '#85f8e6';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-24, -34, 48, 52, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Animated accordion chamber inside the glass housing
+    const chH = 30 * squish;
+    const chG = ctx.createLinearGradient(-16, -24, 16, 10);
+    chG.addColorStop(0, '#1e4e54');
+    chG.addColorStop(0.5, af > 0.68 ? '#ffd87a' : '#3adbc0');
+    chG.addColorStop(1, '#ff731a');
+    ctx.fillStyle = chG;
+    ctx.beginPath();
+    ctx.roundRect(-14, 12 - Math.max(8, chH * af + 6), 28, Math.max(8, chH * af + 6), 4);
+    ctx.fill();
+
+    // Specular diagonal glass streak across the chamber
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-12, -26);
+    ctx.lineTo(10, -8);
+    ctx.stroke();
+
+    // Live circular brass airflow dial above the housing
+    ctx.fillStyle = '#0d131a';
+    ctx.strokeStyle = '#ffd07a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -44, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const dialA = lerp(-Math.PI * 1.15, Math.PI * 0.15, af);
+    ctx.strokeStyle = af > 0.72 ? '#ff6a28' : '#4cf2d6';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -44);
+    ctx.lineTo(Math.cos(dialA) * 9, -44 + Math.sin(dialA) * 9);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff5e0';
+    ctx.font = 'bold 9.5px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.round(af * 100)}%`, 0, 29);
+
+    ctx.restore();
   }
 
   function stepAirBladders(dt) {
@@ -2434,6 +2671,7 @@
     }
 
     stepAirBladders(dt);
+    stepBellowsSystem(dt);
 
     if (state.mode === 'playing') {
       stepPlayer(dt);
@@ -2510,13 +2748,14 @@
         if (!c.alive) continue;
         c.vy += GRAVITY * subDt;
 
-        // Thermal updraft vents
+        // Thermal updraft vents (boosted by connected Vitric Edge Bellows airflow!)
+        const airflowBoost = 1 + (state.forgeAirflow - 0.2) * 0.9;
         for (const v of state.vents) {
           if (Math.abs(c.x - v.x) < v.w * 0.5 + c.r * 0.3 &&
               c.y < v.y + v.h * 0.5 && c.y > v.y - v.h * 0.5) {
             const lift = c.type === 'pendulum' ? 0.35 : c.type === 'orb' ? 1.18 : 1.0;
-            c.vy -= v.strength * lift * subDt;
-            c.heat = Math.min(1.3, c.heat + subDt * 0.8);
+            c.vy -= v.strength * airflowBoost * lift * subDt;
+            c.heat = Math.min(1.35, c.heat + subDt * (0.8 + state.forgeAirflow * 0.6));
           }
         }
 
@@ -4073,8 +4312,10 @@
 
     drawBackground();
     drawQuarryRocksAndStalactites();
+    drawBellowsPipes();
     drawVents();
     drawCrucible();
+    drawVitricBellows();
     drawPlates();
     drawPlatforms();
     drawAirBladders();
@@ -4398,6 +4639,12 @@
         state.charge.time = Math.min(MAX_CHARGE_TIME, state.charge.time + rawDt);
         const pct = Math.round(clamp((state.charge.time / MAX_CHARGE_TIME) * 100, 12, 100));
         ui.pressureFill.style.width = `${pct}%`;
+        ui.pressureFill.classList.toggle('is-stoked', state.forgeAirflow > 0.62);
+      } else {
+        // Show live connected Forge Airflow in the top HUD Pressure bar
+        const afPct = Math.round(clamp(state.forgeAirflow * 100, 10, 100));
+        ui.pressureFill.style.width = `${afPct}%`;
+        ui.pressureFill.classList.toggle('is-stoked', state.forgeAirflow > 0.62);
       }
 
       accum += rawDt;

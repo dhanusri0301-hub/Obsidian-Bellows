@@ -191,6 +191,11 @@ body {
   transition: width 30ms linear;
 }
 
+.pressure-fill.is-stoked {
+  background: linear-gradient(90deg, #32d9bc, #9effef, #ffe588);
+  box-shadow: 0 0 16px rgba(76, 242, 214, 0.95);
+}
+
 .hud-actions {
   display: flex;
   align-items: center;
