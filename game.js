@@ -862,11 +862,18 @@
     lavaBubbles: [],
     crucible: null,
     coreRef: null,
+    player: null,
 
     // Input & Bellows
     pointer: { x: 400, y: 350, down: false, rightDown: false, inside: false },
     charge: { active: false, startX: 0, startY: 0, time: 0, dirX: 1, dirY: 0, isDirectional: false },
-    keys: { shift: false },
+    keys: {
+      shift: false,
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+    },
     bellowsAnim: { x: 400, y: 350, angle: 0, recoil: 0, open: 1 },
   };
 
@@ -1007,6 +1014,11 @@
     const core = makeOrb(def.core.x, def.core.y, false);
     state.coreRef = core;
     state.circles.push(core);
+
+    // Spawn the 2D Forge Keeper character cleanly behind the Ember Core
+    const px = Math.max(48, def.core.x - 68);
+    const py = def.core.y - 6;
+    state.player = makePlayer(px, py);
 
     def.crates.forEach((c) => state.boxes.push(makeCrate(c.x, c.y, c.w, c.h, c.angle, false)));
     def.bombs.forEach((b) => state.circles.push(makeBomb(b.x, b.y, false)));
@@ -1602,6 +1614,371 @@
     }
   }
 
+  // ── 2D Player Character (Forge Keeper) ─────────────────────────────────
+  function makePlayer(x, y) {
+    return {
+      x, y,
+      spawnX: x, spawnY: y,
+      vx: 0, vy: 0,
+      w: 28, h: 42, r: 16,
+      facing: 1,
+      grounded: false,
+      coyoteTimer: 0,
+      jumpBuffer: 0,
+      jumpHeld: false,
+      runPhase: 0,
+      tilt: 0,
+      squashX: 1, squashY: 1,
+      invuln: 0,
+      cloak: Array.from({ length: 5 }, () => ({ x, y })),
+    };
+  }
+
+  function stepPlayer(dt) {
+    const p = state.player;
+    if (!p) return;
+
+    const inputX = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+    const maxSpeed = 325;
+    const accel = p.grounded ? 2350 : 1450;
+    const decel = p.grounded ? 2050 : 420;
+    const jumpSpeed = 520;
+
+    // Smooth horizontal acceleration & friction
+    if (inputX !== 0) {
+      p.facing = inputX;
+      p.vx += inputX * accel * dt;
+      if (Math.abs(p.vx) > maxSpeed) {
+        p.vx = lerp(p.vx, inputX * maxSpeed, Math.min(1, dt * 14));
+      }
+    } else if (Math.abs(p.vx) <= decel * dt) {
+      p.vx = 0;
+    } else {
+      p.vx -= Math.sign(p.vx) * decel * dt;
+    }
+
+    // Coyote time & jump buffering for crisp platforming feel
+    if (p.grounded) {
+      p.coyoteTimer = 0.12;
+    } else {
+      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+    }
+
+    if (p.jumpBuffer > 0) {
+      p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
+    }
+
+    if (p.jumpBuffer > 0 && p.coyoteTimer > 0) {
+      p.vy = -jumpSpeed;
+      p.grounded = false;
+      p.coyoteTimer = 0;
+      p.jumpBuffer = 0;
+      p.squashX = 0.78;
+      p.squashY = 1.24;
+      audio.playBlast(0.28);
+      spawnParticles(p.x, p.y + p.h * 0.5, 8, {
+        speedMin: 40, speedMax: 150,
+        angleMin: -Math.PI, angleMax: 0,
+        colors: ['#88ffe8', '#ffd480', '#ffffff'],
+        sizeMin: 2, sizeMax: 4,
+        lifeMin: 0.16, lifeMax: 0.36,
+        gravity: 160,
+      });
+    }
+
+    // Variable jump height & optional fast-fall with Down / S
+    const gravityScale = state.keys.down && p.vy > -60 ? 1.55 : (!p.jumpHeld && p.vy < -140 ? 2.0 : 1.0);
+    p.vy += GRAVITY * gravityScale * dt;
+
+    // Magma updraft vent buoyancy
+    for (const v of state.vents) {
+      if (Math.abs(p.x - v.x) < v.w * 0.5 + 8 &&
+          p.y < v.y + v.h * 0.5 && p.y > v.y - v.h * 0.5) {
+        p.vy -= v.strength * 0.92 * dt;
+        p.vy = Math.max(p.vy, -460);
+      }
+    }
+
+    // Clamp terminal velocity & integrate position
+    p.vy = clamp(p.vy, -760, 880);
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+
+    // World bounds
+    if (p.x < p.w * 0.5 + 8) { p.x = p.w * 0.5 + 8; if (p.vx < 0) p.vx = 0; }
+    if (p.x > WORLD_W - p.w * 0.5 - 8) { p.x = WORLD_W - p.w * 0.5 - 8; if (p.vx > 0) p.vx = 0; }
+    if (p.y < p.h * 0.5 + 8) { p.y = p.h * 0.5 + 8; if (p.vy < 0) p.vy = 0; }
+
+    // Collide capsule/circle body against static platforms, gates & levers
+    const wasGrounded = p.grounded;
+    p.grounded = false;
+    const body = { x: p.x, y: p.y + 4, vx: p.vx, vy: p.vy, r: 17, invMass: 0.45, angVel: 0 };
+
+    for (const pl of state.platforms) {
+      if (!pl.alive) continue;
+      const hit = collideCircleWithOBB(body, pl.x, pl.y, pl.w, pl.h, pl.angle, 0.0, null);
+      if (hit && hit.ny < -0.52) {
+        p.grounded = true;
+      }
+    }
+
+    for (const l of state.levers) {
+      const hit = collideCircleWithOBB(body, l.px, l.py, l.w, l.h, l.angle, 0.0, { kind: 'lever', ref: l });
+      if (hit && hit.ny < -0.52) {
+        p.grounded = true;
+        // Player weight gently tips the see-saw
+        const rx = body.x - l.px;
+        l.angVel += (rx * 1.15 * dt) / (l.inertia * 0.002);
+      }
+    }
+
+    p.x = body.x;
+    p.y = body.y - 4;
+    p.vx = body.vx;
+    p.vy = body.vy;
+
+    // Gentle landing squash feedback
+    if (!wasGrounded && p.grounded) {
+      p.squashX = 1.24;
+      p.squashY = 0.78;
+      spawnParticles(p.x, p.y + p.h * 0.5, 6, {
+        speedMin: 30, speedMax: 110,
+        angleMin: -Math.PI, angleMax: 0,
+        colors: ['#88ffe8', '#ffb870'],
+        sizeMin: 1.8, sizeMax: 3.4,
+        lifeMin: 0.14, lifeMax: 0.28,
+        gravity: 220,
+      });
+    }
+
+    // Bounce off crystal chime bumpers
+    for (const bm of state.bumpers) {
+      const dx = p.x - bm.x;
+      const dy = p.y - bm.y;
+      const d = Math.hypot(dx, dy);
+      const minD = bm.r + 17;
+      if (d < minD && d > 0.001) {
+        const nx = dx / d;
+        const ny = dy / d;
+        p.x = bm.x + nx * minD;
+        p.y = bm.y + ny * minD;
+        p.vx = nx * 410;
+        p.vy = Math.min(-340, ny * 460);
+        p.grounded = false;
+        bm.flash = 1.0;
+        audio.playChime(bm.pitch || 1);
+        spawnShockwave(bm.x, bm.y, bm.r + 42, 'rgba(76, 242, 214, 0.9)', 4, 0.24);
+      }
+    }
+
+    // Push & nudge dynamic crates
+    for (const b of state.boxes) {
+      if (!b.alive) continue;
+      const cp = closestPointOnOBB(p.x, p.y + 4, b.x, b.y, b.w, b.h, b.angle);
+      const dx = p.x - cp.x;
+      const dy = (p.y + 4) - cp.y;
+      const d = Math.hypot(dx, dy);
+      const pr = 17;
+      if (d < pr && d > 0.001) {
+        const nx = dx / d;
+        const ny = dy / d;
+        const pen = pr - d;
+        p.x += nx * pen * 0.65;
+        p.y += ny * pen * 0.65;
+        b.x -= nx * pen * 0.35;
+        b.y -= ny * pen * 0.35;
+        if (ny < -0.55) {
+          p.grounded = true;
+          if (p.vy > 0) p.vy = 0;
+        } else {
+          // Horizontal push transfer
+          const push = clamp(p.vx * 0.9, -240, 240);
+          b.vx += (push - b.vx * 0.35) * dt * 10;
+          b.angVel += -nx * 0.12 * dt;
+        }
+      }
+    }
+
+    // Nudge Ember Core, Bombs, and Pendulum when walking/jumping into them
+    for (const c of state.circles) {
+      if (!c.alive) continue;
+      const dx = c.x - p.x;
+      const dy = c.y - (p.y + 2);
+      const d = Math.hypot(dx, dy);
+      const minD = c.r + 17;
+      if (d < minD && d > 0.001) {
+        const nx = dx / d;
+        const ny = dy / d;
+        const pen = minD - d;
+        p.x -= nx * pen * 0.45;
+        p.y -= ny * pen * 0.45;
+        c.x += nx * pen * 0.55;
+        c.y += ny * pen * 0.55;
+        const relVx = p.vx - c.vx;
+        const relVy = p.vy - c.vy;
+        const vn = relVx * nx + relVy * ny;
+        if (vn > 0) {
+          const boost = Math.max(115, vn * 1.18);
+          c.vx += nx * boost * c.invMass * 1.15;
+          c.vy += ny * boost * c.invMass * 0.85 - (c.type === 'orb' && Math.abs(nx) > 0.4 ? 52 : 0);
+          p.vx -= nx * vn * 0.25;
+          if (Math.abs(vn) > 120) audio.playImpact(vn, c.type === 'pendulum');
+        }
+      }
+    }
+
+    // Molten slag safety respawn for player
+    if (p.y + p.h * 0.45 > LAVA_Y) {
+      audio.playSizzle();
+      spawnParticles(p.x, LAVA_Y, 18, {
+        speedMin: 60, speedMax: 240,
+        angleMin: -Math.PI + 0.3, angleMax: -0.3,
+        colors: ['#88ffe8', '#ffad42', '#ff4718'],
+        gravity: 260,
+      });
+      p.x = p.spawnX;
+      p.y = p.spawnY;
+      p.vx = 0;
+      p.vy = -120;
+      p.invuln = 1.1;
+      spawnShockwave(p.x, p.y, 52, 'rgba(76, 242, 214, 0.8)', 3, 0.28);
+      spawnFloatText(p.x, p.y - 34, 'RESPAWN', '#78ffe4');
+    }
+
+    // Animation timers
+    if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
+    p.squashX = lerp(p.squashX, state.keys.down && p.grounded ? 1.16 : 1.0, Math.min(1, dt * 14));
+    p.squashY = lerp(p.squashY, state.keys.down && p.grounded ? 0.84 : 1.0, Math.min(1, dt * 14));
+    p.tilt = lerp(p.tilt, clamp(p.vx / maxSpeed, -1, 1) * 0.2, Math.min(1, dt * 12));
+    if (p.grounded && Math.abs(p.vx) > 20) {
+      p.runPhase += Math.abs(p.vx) * dt * 0.055;
+    }
+
+    // Flowing scarf / cloak ribbon segments
+    let prevX = p.x - p.facing * 6;
+    let prevY = p.y - 4;
+    for (let i = 0; i < p.cloak.length; i++) {
+      const seg = p.cloak[i];
+      const wave = Math.sin(state.time * 8 + i * 1.1) * (1.2 + Math.abs(p.vx) * 0.008);
+      seg.x = lerp(seg.x, prevX - p.facing * 7.5, Math.min(1, dt * 18));
+      seg.y = lerp(seg.y, prevY + 2 + wave + clamp(-p.vy * 0.012, -4, 6), Math.min(1, dt * 16));
+      prevX = seg.x;
+      prevY = seg.y;
+    }
+  }
+
+  function drawPlayer() {
+    const p = state.player;
+    if (!p) return;
+
+    ctx.save();
+    if (p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0) {
+      ctx.globalAlpha = 0.55;
+    }
+
+    // Flowing amber-cyan Forge Keeper scarf trail
+    ctx.beginPath();
+    ctx.moveTo(p.x - p.facing * 4, p.y - 6);
+    for (const seg of p.cloak) {
+      ctx.lineTo(seg.x, seg.y);
+    }
+    ctx.strokeStyle = '#ff8a2e';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffd580';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Character body transform with squash/stretch & velocity lean
+    ctx.translate(p.x, p.y + p.h * 0.5);
+    ctx.rotate(p.tilt);
+    ctx.scale(p.squashX, p.squashY);
+    ctx.translate(0, -p.h * 0.5);
+
+    // Subtle grounding shadow / aura
+    if (p.grounded) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(0, p.h * 0.5 + 1, 16, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Animated running legs
+    const stride = p.grounded && Math.abs(p.vx) > 20 ? Math.sin(p.runPhase) * 7 : (!p.grounded ? 4 : 0);
+    ctx.strokeStyle = '#d4dde4';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4, 8);
+    ctx.lineTo(-4 + stride, 19);
+    ctx.moveTo(4, 8);
+    ctx.lineTo(4 - stride, 19);
+    ctx.stroke();
+
+    // Brass miniature bellows pack on back
+    const packX = -p.facing * 12;
+    ctx.fillStyle = '#38221c';
+    ctx.strokeStyle = '#ffb85c';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(packX - 5, -7, 10, 16, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Tiny pack flame/pressure core
+    ctx.fillStyle = state.charge.active ? '#fff2b0' : '#ff8c32';
+    ctx.beginPath();
+    ctx.arc(packX, 1, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Obsidian faceted body cloak
+    const bodyGrad = ctx.createLinearGradient(-12, -12, 12, 14);
+    bodyGrad.addColorStop(0, '#2a3c4a');
+    bodyGrad.addColorStop(0.55, '#121923');
+    bodyGrad.addColorStop(1, '#2d1c1b');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#78ffe4';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(12, -2);
+    ctx.lineTo(11, 12);
+    ctx.lineTo(-11, 12);
+    ctx.lineTo(-12, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Hooded obsidian head / helmet
+    ctx.fillStyle = '#141d29';
+    ctx.strokeStyle = '#a2fff0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, -11, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing vitric visor & expressive eye looking in facing direction
+    const eyeX = p.facing * 4.2;
+    ctx.fillStyle = '#09121a';
+    ctx.beginPath();
+    ctx.roundRect(eyeX - 6.5, -15, 13, 8, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#4cf2d6';
+    ctx.shadowColor = '#4cf2d6';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(eyeX + p.facing * 1.4, -11, 2.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.restore();
+  }
+
   // ── Core Physics Step ──────────────────────────────────────────────────
   function stepPhysics(dt) {
     const subDt = dt / SUB_STEPS;
@@ -1611,11 +1988,19 @@
       applyInhale(dt);
     }
 
+    if (state.mode === 'playing') {
+      stepPlayer(dt);
+    }
+
     // Update sliding gates & plates first
     for (const plate of state.plates) {
       let triggered = false;
       const px0 = plate.x - plate.w * 0.55;
       const px1 = plate.x + plate.w * 0.55;
+      if (state.player && state.player.x > px0 && state.player.x < px1 &&
+          Math.abs(state.player.y + state.player.h * 0.5 - plate.y) < 32) {
+        triggered = true;
+      }
       for (const b of state.boxes) {
         if (!b.alive) continue;
         if (b.x > px0 && b.x < px1 && Math.abs(b.y + b.h * 0.5 - plate.y) < 34) {
@@ -3028,6 +3413,7 @@
     drawBumpers();
     drawBoxes();
     drawCircles();
+    drawPlayer();
     drawLava();
     drawParticlesAndFX();
     drawBellowsCursor();
@@ -3122,14 +3508,40 @@
     }
   });
 
-  // Keyboard shortcuts
+  // Keyboard controls (WASD + Arrow Keys + shortcuts)
   window.addEventListener('keydown', (e) => {
+    const lower = e.key.toLowerCase();
+    const isMoveKey =
+      e.key === 'ArrowLeft' || e.key === 'ArrowRight' ||
+      e.key === 'ArrowUp' || e.key === 'ArrowDown' ||
+      e.key === ' ';
+
+    if (isMoveKey && state.mode === 'playing') {
+      e.preventDefault();
+    }
+
+    if (lower === 'a' || e.key === 'ArrowLeft') {
+      state.keys.left = true;
+    }
+    if (lower === 'd' || e.key === 'ArrowRight') {
+      state.keys.right = true;
+    }
+    if (lower === 's' || e.key === 'ArrowDown') {
+      state.keys.down = true;
+    }
+    if (lower === 'w' || e.key === 'ArrowUp' || (e.key === ' ' && state.mode === 'playing')) {
+      state.keys.up = true;
+      if (state.player && !e.repeat && state.mode === 'playing') {
+        state.player.jumpBuffer = 0.13;
+        state.player.jumpHeld = true;
+      }
+    }
+
     if (e.key === 'Shift') {
       state.keys.shift = true;
       if (state.mode === 'playing') audio.setInhaleActive(true, 0.8);
       return;
     }
-    const lower = e.key.toLowerCase();
     if (lower === 'r' && state.mode !== 'title') {
       loadLevel(state.levelIdx);
     } else if (lower === 'm') {
@@ -3150,10 +3562,28 @@
   });
 
   window.addEventListener('keyup', (e) => {
+    const lower = e.key.toLowerCase();
+    if (lower === 'a' || e.key === 'ArrowLeft') state.keys.left = false;
+    if (lower === 'd' || e.key === 'ArrowRight') state.keys.right = false;
+    if (lower === 's' || e.key === 'ArrowDown') state.keys.down = false;
+    if (lower === 'w' || e.key === 'ArrowUp' || e.key === ' ') {
+      state.keys.up = false;
+      if (state.player) state.player.jumpHeld = false;
+    }
     if (e.key === 'Shift') {
       state.keys.shift = false;
       if (!state.pointer.rightDown) audio.setInhaleActive(false);
     }
+  });
+
+  window.addEventListener('blur', () => {
+    state.keys.left = false;
+    state.keys.right = false;
+    state.keys.up = false;
+    state.keys.down = false;
+    state.keys.shift = false;
+    if (state.player) state.player.jumpHeld = false;
+    audio.setInhaleActive(false);
   });
 
   // ── UI Button Wiring ───────────────────────────────────────────────────
