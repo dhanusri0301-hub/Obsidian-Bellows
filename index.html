@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Obsidian Bellows — 2D Physics Forge Game</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top HUD -->
+    <header class="hud-bar" aria-label="Game status and controls">
+      <div class="hud-brand">
+        <span class="brand-glyph" aria-hidden="true">◈</span>
+        <div class="brand-text">
+          <h1>Obsidian Bellows</h1>
+          <span id="level-label" class="level-subtitle">Level 1 · First Spark</span>
+        </div>
+      </div>
+
+      <div class="hud-metrics">
+        <div class="metric-pill" title="Air blasts used (lower is better)">
+          <span class="metric-name">Blasts</span>
+          <span id="blast-count" class="metric-value">0</span>
+          <span id="par-label" class="metric-sub">/ 3</span>
+        </div>
+        <div class="metric-pill" title="Elapsed level time">
+          <span class="metric-name">Time</span>
+          <span id="timer-value" class="metric-value">0.0s</span>
+        </div>
+        <div class="metric-pill pressure-pill" title="Bellows air pressure">
+          <span class="metric-name">Pressure</span>
+          <div class="pressure-track">
+            <div id="pressure-fill" class="pressure-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <select id="level-select" class="hud-select" aria-label="Select level"></select>
+        <button id="btn-restart" class="hud-btn" title="Restart level (R)" type="button">↻ Reset</button>
+        <button id="btn-audio" class="hud-btn" title="Toggle sound (M)" type="button" aria-pressed="true">🔊 Audio</button>
+        <button id="btn-pause" class="hud-btn" title="Pause (P / Esc)" type="button">⏸</button>
+      </div>
+    </header>
+
+    <!-- Main Canvas Stage -->
+    <main class="stage-wrap">
+      <canvas id="game-canvas" width="1200" height="700" tabindex="0" aria-label="Obsidian Bellows 2D physics game canvas">
+        Your browser does not support the HTML5 Canvas element.
+      </canvas>
+
+      <!-- Sandbox Spawner Bar (visible in Sandbox level) -->
+      <div id="sandbox-bar" class="sandbox-bar hidden" aria-label="Sandbox object spawner">
+        <span class="sandbox-tag">Spawn Mode:</span>
+        <button class="spawn-btn active" data-spawn="none" type="button">Bellows</button>
+        <button class="spawn-btn" data-spawn="orb" type="button">● Ember Core</button>
+        <button class="spawn-btn" data-spawn="crate" type="button">■ Obsidian Crate</button>
+        <button class="spawn-btn" data-spawn="bomb" type="button">✹ Brimstone Bomb</button>
+        <button id="btn-clear-sandbox" class="spawn-btn danger" type="button">Clear Extra</button>
+      </div>
+
+      <!-- Bottom Control Hints -->
+      <div id="hint-banner" class="hint-banner">
+        <span class="hint-chip"><kbd>Hold Click</kbd> Charge &amp; Blast</span>
+        <span class="hint-chip"><kbd>Right Click</kbd> Inhale / Pull</span>
+        <span class="hint-chip"><kbd>R</kbd> Restart</span>
+        <span id="level-tip" class="level-tip">Guide the molten Ember Core into the glowing cyan Crucible!</span>
+      </div>
+
+      <!-- Title Overlay -->
+      <section id="overlay-start" class="overlay-card">
+        <div class="overlay-inner">
+          <div class="emblem" aria-hidden="true">
+            <span class="emblem-ring"></span>
+            <span class="emblem-core"></span>
+          </div>
+          <h2>Obsidian Bellows</h2>
+          <p class="overlay-desc">
+            Wield a pressurized volcanic bellows to blast, pull, tip levers, swing iron pendulums, shatter basalt walls, and guide the molten <strong>Ember Core</strong> into the <strong>Rune Crucible</strong>.
+          </p>
+          <div class="controls-grid">
+            <div class="control-item">
+              <kbd>Hold Left Click</kbd>
+              <span>Charge air blast; release to fire</span>
+            </div>
+            <div class="control-item">
+              <kbd>Right Click / Shift</kbd>
+              <span>Inhale stream to pull objects back</span>
+            </div>
+            <div class="control-item">
+              <kbd>R</kbd>
+              <span>Instant level reset</span>
+            </div>
+            <div class="control-item">
+              <kbd>1 – 6</kbd>
+              <span>Jump to any level or Sandbox</span>
+            </div>
+          </div>
+          <div class="overlay-buttons">
+            <button id="btn-start" class="primary-btn" type="button">Ignite the Forge</button>
+            <button id="btn-sandbox-start" class="secondary-btn" type="button">Open Sandbox</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Level Complete Overlay -->
+      <section id="overlay-win" class="overlay-card hidden" aria-live="polite">
+        <div class="overlay-inner compact">
+          <p class="win-eyebrow">Crucible Ignited</p>
+          <h2 id="win-title">Level Complete!</h2>
+          <div id="win-stars" class="stars-row" aria-label="Star rating">★★★</div>
+          <div class="stats-row">
+            <div class="stat-box">
+              <span class="stat-label">Blasts</span>
+              <span id="win-blasts" class="stat-num">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Time</span>
+              <span id="win-time" class="stat-num">0.0s</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Par</span>
+              <span id="win-par" class="stat-num">3</span>
+            </div>
+          </div>
+          <div class="overlay-buttons">
+            <button id="btn-replay" class="secondary-btn" type="button">Replay</button>
+            <button id="btn-next" class="primary-btn" type="button">Next Forge →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="overlay-pause" class="overlay-card hidden">
+        <div class="overlay-inner compact">
+          <h2>Forge Paused</h2>
+          <p class="overlay-desc">Take a breath. The embers will wait.</p>
+          <div class="overlay-buttons">
+            <button id="btn-resume" class="primary-btn" type="button">Resume</button>
+            <button id="btn-pause-restart" class="secondary-btn" type="button">Restart Level</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
