@@ -627,6 +627,9 @@
       levers: [],
       vents: [],
       plates: [],
+      bladders: [
+        { x: 126, y: 458, angle: -0.20, range: 360, force: 980 },
+      ],
     },
     {
       name: 'The See-Saw Bridge',
@@ -659,6 +662,10 @@
         { x: 825, y: 525, w: 105, h: 265, strength: 490 },
       ],
       plates: [],
+      bladders: [
+        { x: 244, y: 366, angle: -0.18, range: 320, force: 920 },
+        { x: 825, y: 626, angle: -1.57, range: 380, force: 1020 },
+      ],
     },
     {
       name: 'Iron Pendulum',
@@ -690,6 +697,9 @@
       levers: [],
       vents: [],
       plates: [],
+      bladders: [
+        { x: 388, y: 469, angle: -0.28, range: 350, force: 1060 },
+      ],
     },
     {
       name: 'Thermal Shaft',
@@ -722,6 +732,10 @@
       pendulums: [],
       levers: [],
       plates: [],
+      bladders: [
+        { x: 278, y: 521, angle: -1.08, range: 360, force: 1040 },
+        { x: 642, y: 312, angle: -0.45, range: 370, force: 1020 },
+      ],
     },
     {
       name: 'The Crucible Vault',
@@ -762,6 +776,10 @@
       ],
       levers: [],
       vents: [],
+      bladders: [
+        { x: 380, y: 253, angle: 0.04, range: 310, force: 920 },
+        { x: 248, y: 500, angle: -0.08, range: 390, force: 980 },
+      ],
     },
     {
       name: 'Forge Sandbox',
@@ -802,6 +820,10 @@
         { x: 350, y: 472 },
       ],
       plates: [],
+      bladders: [
+        { x: 185, y: 480, angle: -0.42, range: 360, force: 980 },
+        { x: 745, y: 480, angle: -1.57, range: 380, force: 1040 },
+      ],
     },
   ];
 
@@ -861,6 +883,7 @@
     bumpers: [],
     vents: [],
     plates: [],
+    airBladders: [],
     particles: [],
     shockwaves: [],
     debris: [],
@@ -1013,6 +1036,17 @@
     state.bumpers = def.bumpers.map((b) => ({ ...b, flash: 0 }));
     state.vents = def.vents.map((v) => ({ ...v }));
     state.plates = def.plates.map((p) => ({ ...p, pressed: false, pressAnim: 0 }));
+    state.airBladders = (def.bladders || []).map((bl) => ({
+      ...bl,
+      r: 26,
+      compress: 0,      // 0 = inflated, 1 = fully compressed
+      compressVel: 0,
+      cooldown: 0,
+      glow: 0,
+      hovered: false,
+      inRange: false,
+      extra: false,
+    }));
     state.particles = [];
     state.shockwaves = [];
     state.debris = [];
@@ -2146,6 +2180,250 @@
     ctx.restore();
   }
 
+  // ── Interactive Air Bladder Mechanic ───────────────────────────────────
+  function triggerAirBladder(bl, powerMult = 1.0, countBlast = true) {
+    if (!bl || bl.cooldown > 0) return false;
+    bl.cooldown = 0.52;
+    bl.compress = 1.0;
+    bl.compressVel = 0;
+    bl.glow = 1.0;
+
+    const dirX = Math.cos(bl.angle);
+    const dirY = Math.sin(bl.angle);
+    const range = (bl.range || 340) * lerp(0.85, 1.05, powerMult);
+    const force = (bl.force || 960) * powerMult;
+    const nozzleX = bl.x + dirX * 26;
+    const nozzleY = bl.y + dirY * 26;
+
+    if (countBlast) {
+      state.blasts += 1;
+      ui.blastCount.textContent = String(state.blasts);
+    }
+
+    audio.playBlast(clamp(0.75 * powerMult, 0.35, 1));
+    state.shake = Math.max(state.shake, 5.5 * powerMult);
+
+    spawnShockwave(nozzleX, nozzleY, 90, 'rgba(130, 255, 238, 0.9)', 5, 0.3);
+    spawnShockwave(nozzleX + dirX * 24, nozzleY + dirY * 24, 130, 'rgba(255, 214, 132, 0.72)', 3.5, 0.36);
+    spawnParticles(nozzleX, nozzleY, 22, {
+      speedMin: 260 * powerMult,
+      speedMax: 560 * powerMult,
+      angleMin: bl.angle - 0.34,
+      angleMax: bl.angle + 0.34,
+      colors: ['#e8fffb', '#4cf2d6', '#ffd47a', '#ff8b2e'],
+      sizeMin: 2.2, sizeMax: 5.2,
+      lifeMin: 0.24, lifeMax: 0.52,
+      gravity: 40,
+      drag: 0.94,
+    });
+
+    const applyJet = (obj, isBox) => {
+      const dx = obj.x - bl.x;
+      const dy = obj.y - bl.y;
+      const d = Math.hypot(dx, dy);
+      if (d > range) return;
+      const forward = dx * dirX + dy * dirY;
+      if (forward < -34) return;
+      const perp = Math.abs(-dx * dirY + dy * dirX);
+      const halfCone = 44 + Math.max(0, forward) * 0.44;
+      if (perp > halfCone) return;
+
+      const falloff = clamp(1 - d / (range * 1.08), 0.22, 1);
+      const imp = force * falloff * (isBox ? 1.15 : 1.05);
+      obj.vx += dirX * imp * obj.invMass * 1.18;
+      obj.vy += dirY * imp * obj.invMass * 1.18;
+      if (isBox) {
+        obj.angVel += ((dy * dirX - dx * dirY) * 0.008) * falloff;
+      }
+      if (obj.type === 'orb') {
+        obj.heat = Math.min(1.5, obj.heat + 0.35);
+      }
+    };
+
+    state.circles.forEach((c) => { if (c.alive) applyJet(c, false); });
+    state.boxes.forEach((b) => { if (b.alive) applyJet(b, true); });
+
+    // Also propel the Forge Keeper player if standing inside the air jet!
+    if (state.player) {
+      const pl = state.player;
+      const dx = pl.x - bl.x;
+      const dy = pl.y - bl.y;
+      const d = Math.hypot(dx, dy);
+      const forward = dx * dirX + dy * dirY;
+      const perp = Math.abs(-dx * dirY + dy * dirX);
+      if (d < range * 0.85 && forward > -16 && perp < 44 + Math.max(0, forward) * 0.36) {
+        const f = 540 * clamp(1 - d / range, 0.25, 1) * powerMult;
+        pl.vx += dirX * f * 0.9;
+        pl.vy += dirY * f * 1.05 - 90;
+        pl.grounded = false;
+        pl.squashX = 0.82;
+        pl.squashY = 1.22;
+      }
+    }
+
+    // Torque nearby hinged levers
+    for (const l of state.levers) {
+      const cp = closestPointOnOBB(nozzleX, nozzleY, l.px, l.py, l.w, l.h, l.angle);
+      const dx = cp.x - bl.x;
+      const dy = cp.y - bl.y;
+      const d = Math.hypot(dx, dy);
+      if (d < range && dx * dirX + dy * dirY > -10) {
+        const rx = cp.x - l.px;
+        const ry = cp.y - l.py;
+        const torque = rx * dirY - ry * dirX;
+        l.angVel += (torque * force * 0.02 * (1 - d / range)) / l.inertia;
+      }
+    }
+
+    spawnFloatText(bl.x, bl.y - 38, 'WHOOSH!', '#80ffe8');
+    return true;
+  }
+
+  function stepAirBladders(dt) {
+    const p = state.player;
+    for (const bl of state.airBladders) {
+      if (bl.cooldown > 0) bl.cooldown = Math.max(0, bl.cooldown - dt);
+      if (bl.glow > 0) bl.glow = Math.max(0, bl.glow - dt * 2.4);
+
+      // Springy re-inflation physics
+      const springForce = -bl.compress * 32;
+      const damp = -bl.compressVel * 7.2;
+      bl.compressVel += (springForce + damp) * dt;
+      bl.compress = clamp(bl.compress + bl.compressVel * dt, -0.14, 1.0);
+
+      // Range & hover prompts
+      bl.inRange = Boolean(p && dist(p.x, p.y, bl.x, bl.y) < 118);
+      bl.hovered = Boolean(state.pointer.inside && dist(state.pointer.x, state.pointer.y, bl.x, bl.y) < 42);
+
+      // Player stomping/jumping directly down onto an air bladder compresses it!
+      if (p && bl.cooldown <= 0 && p.vy > 180) {
+        const d = dist(p.x, p.y + 12, bl.x, bl.y - 4);
+        if (d < 34) {
+          p.vy = -340;
+          p.grounded = false;
+          triggerAirBladder(bl, 0.92, true);
+        }
+      }
+    }
+  }
+
+  function drawAirBladders() {
+    for (const bl of state.airBladders) {
+      ctx.save();
+      ctx.translate(bl.x, bl.y);
+
+      const activeHighlight = bl.inRange || bl.hovered;
+      const ready = bl.cooldown <= 0;
+
+      // Ground halo when player is in E-key range or mouse hovers
+      if (activeHighlight) {
+        const halo = ctx.createRadialGradient(0, 0, 10, 0, 0, 56);
+        halo.addColorStop(0, ready ? 'rgba(76, 242, 214, 0.36)' : 'rgba(255, 160, 72, 0.2)');
+        halo.addColorStop(1, 'rgba(76, 242, 214, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, 0, 56, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Subtle directional air guide chevrons streaming out of the nozzle
+      ctx.save();
+      ctx.rotate(bl.angle);
+      ctx.strokeStyle = ready ? 'rgba(116, 252, 232, 0.38)' : 'rgba(255, 172, 92, 0.16)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        const ph = (state.time * 1.4 + i / 3) % 1;
+        const cx = 32 + ph * 64;
+        ctx.globalAlpha = Math.sin(ph * Math.PI) * (activeHighlight ? 0.9 : 0.48);
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, -8);
+        ctx.lineTo(cx + 3, 0);
+        ctx.lineTo(cx - 6, 8);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Heavy obsidian/brass mounting pedestal
+      ctx.fillStyle = '#1b161f';
+      ctx.strokeStyle = '#d49a52';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-24, -18, 22, 36, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Accordion-pleated pressurized air bladder (squishes on compression!)
+      const scaleLen = 1 - bl.compress * 0.56;
+      const scaleRad = 1 + bl.compress * 0.22;
+      const len = 34 * scaleLen;
+
+      const bg = ctx.createLinearGradient(-10, -20 * scaleRad, len, 20 * scaleRad);
+      bg.addColorStop(0, '#1e353d');
+      bg.addColorStop(0.45, bl.glow > 0.2 ? '#78ffe4' : '#3d241f');
+      bg.addColorStop(1, bl.glow > 0.2 ? '#fff2be' : '#ff7b29');
+      ctx.fillStyle = bg;
+
+      // Pleat contour
+      ctx.beginPath();
+      ctx.moveTo(-4, -15 * scaleRad);
+      ctx.lineTo(len * 0.35, -21 * scaleRad);
+      ctx.lineTo(len * 0.72, -13 * scaleRad);
+      ctx.lineTo(len + 6, -9);
+      ctx.lineTo(len + 6, 9);
+      ctx.lineTo(len * 0.72, 13 * scaleRad);
+      ctx.lineTo(len * 0.35, 21 * scaleRad);
+      ctx.lineTo(-4, 15 * scaleRad);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = activeHighlight ? '#8fffe9' : '#ffc272';
+      ctx.lineWidth = activeHighlight ? 2.4 : 1.8;
+      ctx.stroke();
+
+      // Brass pleat ribs
+      ctx.strokeStyle = 'rgba(255, 218, 154, 0.5)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(len * 0.35, -20 * scaleRad);
+      ctx.lineTo(len * 0.35, 20 * scaleRad);
+      ctx.moveTo(len * 0.72, -12 * scaleRad);
+      ctx.lineTo(len * 0.72, 12 * scaleRad);
+      ctx.stroke();
+
+      // Glowing nozzle collar
+      ctx.fillStyle = ready ? '#4cf2d6' : '#8a5d42';
+      ctx.beginPath();
+      ctx.roundRect(len + 4, -10, 8, 20, 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Interactive [E] / Click prompt floating above the bladder
+      if (activeHighlight && state.mode === 'playing') {
+        const bob = Math.sin(state.time * 5.2) * 3;
+        const label = bl.inRange ? 'E / Click' : 'Click';
+        const pillW = bl.inRange ? 68 : 44;
+        ctx.save();
+        ctx.translate(0, -44 + bob);
+        ctx.fillStyle = 'rgba(9, 14, 22, 0.88)';
+        ctx.strokeStyle = ready ? '#4cf2d6' : '#ff9a42';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-pillW * 0.5, -11, pillW, 21, 999);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = ready ? '#b8fff2' : '#ffd2a0';
+        ctx.font = 'bold 10.5px ui-monospace, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+  }
+
   // ── Core Physics Step ──────────────────────────────────────────────────
   function stepPhysics(dt) {
     const subDt = dt / SUB_STEPS;
@@ -2154,6 +2432,8 @@
     if (isInhaling) {
       applyInhale(dt);
     }
+
+    stepAirBladders(dt);
 
     if (state.mode === 'playing') {
       stepPlayer(dt);
@@ -3797,6 +4077,7 @@
     drawCrucible();
     drawPlates();
     drawPlatforms();
+    drawAirBladders();
     drawLevers();
     drawPendulums();
     drawBumpers();
@@ -3874,10 +4155,24 @@
             x: pt.x, y: pt.y, w: 32, h: 60, angle: (Math.random() - 0.5) * 0.28,
             kind: 'glass', hp: 1, maxHp: 1, alive: true, flash: 0, extra: true,
           });
+        } else if (state.spawnMode === 'bladder') {
+          state.airBladders.push({
+            x: pt.x, y: pt.y, angle: -0.55, range: 350, force: 980,
+            r: 26, compress: 0, compressVel: 0, cooldown: 0, glow: 0,
+            hovered: false, inRange: false, extra: true,
+          });
         }
         spawnShockwave(pt.x, pt.y, 48, 'rgba(255, 210, 120, 0.8)', 3, 0.22);
         audio.playImpact(180, false);
         return;
+      }
+
+      // Clicking directly on an interactive Air Bladder compresses & fires it!
+      for (const bl of state.airBladders) {
+        if (dist(pt.x, pt.y, bl.x, bl.y) < 42) {
+          triggerAirBladder(bl, 1.0, true);
+          return;
+        }
       }
 
       state.pointer.down = true;
@@ -3936,6 +4231,22 @@
       state.keys.shift = true;
       if (state.mode === 'playing') audio.setInhaleActive(true, 0.8);
       return;
+    }
+    if (lower === 'e' && state.mode === 'playing' && !e.repeat) {
+      // Compress the nearest interactive Air Bladder within reach of the Forge Keeper
+      if (state.player) {
+        let best = null;
+        let bestDist = 135;
+        for (const bl of state.airBladders) {
+          const d = dist(state.player.x, state.player.y, bl.x, bl.y);
+          if (d < bestDist) { bestDist = d; best = bl; }
+        }
+        if (best) {
+          audio.unlock();
+          triggerAirBladder(best, 1.0, true);
+          return;
+        }
+      }
     }
     if (lower === 'r' && state.mode !== 'title') {
       loadLevel(state.levelIdx);
@@ -4067,6 +4378,7 @@
     state.circles = state.circles.filter((c) => !c.extra);
     state.boxes = state.boxes.filter((b) => !b.extra);
     state.platforms = state.platforms.filter((p) => !p.extra);
+    state.airBladders = state.airBladders.filter((bl) => !bl.extra);
     spawnFloatText(WORLD_W * 0.5, 110, 'CLEARED EXTRA OBJECTS', '#ffd47a');
   });
 
