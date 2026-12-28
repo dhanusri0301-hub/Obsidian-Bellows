@@ -613,6 +613,7 @@
         { x: 475, y: 468, w: 175, h: 26, angle: -0.22, kind: 'iron' },
         { x: 980, y: 480, w: 320, h: 48, angle: 0, kind: 'basalt' },
         { x: 1148, y: 360, w: 28, h: 220, angle: 0, kind: 'basalt' },
+        { x: 284, y: 446, w: 28, h: 58, angle: 0.08, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       bumpers: [
         { x: 645, y: 265, r: 28, pitch: 1.0 },
@@ -639,6 +640,7 @@
         { x: 1005, y: 396, w: 290, h: 44, angle: 0, kind: 'basalt' },
         { x: 1152, y: 270, w: 26, h: 220, angle: 0, kind: 'basalt' },
         { x: 560, y: 585, w: 130, h: 150, angle: 0, kind: 'basalt' },
+        { x: 905, y: 344, w: 30, h: 56, angle: 0.08, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       levers: [
         { px: 560, py: 492, w: 350, h: 22, angle: -0.14, minAngle: -0.46, maxAngle: 0.46, spring: 1.8 },
@@ -671,6 +673,7 @@
         { x: 775, y: 496, w: 120, h: 24, angle: -0.22, kind: 'iron' },
         { x: 1010, y: 470, w: 280, h: 46, angle: 0, kind: 'basalt' },
         { x: 1152, y: 345, w: 26, h: 230, angle: 0, kind: 'basalt' },
+        { x: 902, y: 420, w: 30, h: 54, angle: -0.06, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       pendulums: [
         { ax: 515, ay: 98, length: 300, r: 34, angle: -0.32 },
@@ -701,6 +704,7 @@
         { x: 715, y: 345, w: 190, h: 30, angle: 0, kind: 'iron' },
         { x: 1045, y: 268, w: 240, h: 40, angle: 0, kind: 'basalt' },
         { x: 1166, y: 150, w: 26, h: 220, angle: 0, kind: 'basalt' },
+        { x: 780, y: 300, w: 30, h: 58, angle: 0.12, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       vents: [
         { x: 460, y: 400, w: 150, h: 520, strength: 1080 },
@@ -739,6 +743,7 @@
         },
         // Small deflecting stop to hold the dropped crate on the pressure plate
         { x: 762, y: 500, w: 22, h: 40, angle: 0, kind: 'iron' },
+        { x: 605, y: 241, w: 32, h: 58, angle: -0.1, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       plates: [
         { x: 645, y: 511, w: 120, h: 14, gateId: 'vault', pressed: false },
@@ -771,6 +776,8 @@
         { x: 615, y: 590, w: 120, h: 140, angle: 0, kind: 'basalt' },
         { x: 285, y: 270, w: 190, h: 26, angle: 0.16, kind: 'iron' },
         { x: 925, y: 250, w: 190, h: 26, angle: -0.16, kind: 'iron' },
+        { x: 112, y: 468, w: 32, h: 60, angle: -0.08, kind: 'glass', hp: 1, maxHp: 1 },
+        { x: 904, y: 468, w: 32, h: 60, angle: 0.08, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       levers: [
         { px: 615, py: 495, w: 340, h: 22, angle: 0, minAngle: -0.48, maxAngle: 0.48, spring: 1.5 },
@@ -1102,19 +1109,33 @@
 
   function shatterPlatform(p) {
     p.alive = false;
-    state.shake = Math.max(state.shake, 11);
-    audio.playBreak();
-    spawnShockwave(p.x, p.y, 120, 'rgba(255, 130, 50, 0.8)', 6, 0.3);
-    spawnParticles(p.x, p.y, 28, {
-      speedMin: 80, speedMax: 340,
-      colors: ['#ff8a36', '#c95c2b', '#6d4a40', '#ffd07d'],
-      sizeMin: 3, sizeMax: 7,
-      lifeMin: 0.4, lifeMax: 0.9,
-      gravity: 520,
-    });
+    const isGlass = p.kind === 'glass';
+    state.shake = Math.max(state.shake, isGlass ? 7 : 11);
+    if (isGlass) {
+      audio.playChime(1.42);
+      audio.playBreak();
+      spawnShockwave(p.x, p.y, 96, 'rgba(92, 252, 232, 0.92)', 4, 0.28);
+      spawnParticles(p.x, p.y, 26, {
+        speedMin: 110, speedMax: 360,
+        colors: ['#bafff4', '#4cf2d6', '#1e7874', '#ffffff'],
+        sizeMin: 2.5, sizeMax: 6,
+        lifeMin: 0.35, lifeMax: 0.85,
+        gravity: 460,
+      });
+    } else {
+      audio.playBreak();
+      spawnShockwave(p.x, p.y, 120, 'rgba(255, 130, 50, 0.8)', 6, 0.3);
+      spawnParticles(p.x, p.y, 28, {
+        speedMin: 80, speedMax: 340,
+        colors: ['#ff8a36', '#c95c2b', '#6d4a40', '#ffd07d'],
+        sizeMin: 3, sizeMax: 7,
+        lifeMin: 0.4, lifeMax: 0.9,
+        gravity: 520,
+      });
+    }
 
-    const cols = Math.max(2, Math.round(p.w / 24));
-    const rows = Math.max(3, Math.round(p.h / 34));
+    const cols = Math.max(2, Math.round(p.w / 20));
+    const rows = Math.max(3, Math.round(p.h / 26));
     for (let ix = 0; ix < cols; ix++) {
       for (let iy = 0; iy < rows; iy++) {
         const dx = (ix + 0.5) / cols - 0.5;
@@ -1122,14 +1143,17 @@
         state.debris.push({
           x: p.x + dx * p.w,
           y: p.y + dy * p.h,
-          vx: dx * 320 + rand(-130, 130),
-          vy: dy * 180 + rand(-220, -20),
-          w: rand(12, 20),
-          h: rand(10, 18),
+          vx: dx * 340 + rand(-140, 140),
+          vy: dy * 190 + rand(-240, -30),
+          w: isGlass ? rand(8, 16) : rand(12, 20),
+          h: isGlass ? rand(10, 22) : rand(10, 18),
           angle: rand(0, Math.PI * 2),
-          angVel: rand(-9, 9),
-          life: rand(1.1, 1.9),
-          color: Math.random() > 0.35 ? '#4c3430' : '#ff7b29',
+          angVel: rand(-11, 11),
+          life: rand(0.95, 1.7),
+          color: isGlass
+            ? (Math.random() > 0.35 ? '#4cf2d6' : '#19353c')
+            : (Math.random() > 0.35 ? '#4c3430' : '#ff7b29'),
+          diamond: isGlass,
         });
       }
     }
@@ -1185,11 +1209,11 @@
       }
     }
 
-    // Shatter nearby breakable walls
+    // Shatter nearby breakable walls & volcanic glass rocks
     for (const p of state.platforms) {
-      if (!p.alive || p.kind !== 'breakable') continue;
+      if (!p.alive || (p.kind !== 'breakable' && p.kind !== 'glass')) continue;
       const cp = closestPointOnOBB(bomb.x, bomb.y, p.x, p.y, p.w, p.h, p.angle);
-      if (dist(bomb.x, bomb.y, cp.x, cp.y) < blastR * 0.72) {
+      if (dist(bomb.x, bomb.y, cp.x, cp.y) < blastR * 0.85) {
         shatterPlatform(p);
       }
     }
@@ -2171,9 +2195,14 @@
         if (!c.alive) continue;
         for (const p of state.platforms) {
           if (!p.alive) continue;
-          const hit = collideCircleWithOBB(c, p.x, p.y, p.w, p.h, p.angle, c.restitution * 0.85, null);
+          const hit = collideCircleWithOBB(c, p.x, p.y, p.w, p.h, p.angle, p.kind === 'glass' ? 0.72 : c.restitution * 0.85, null);
           if (hit && hit.speed > 110) {
-            if (p.kind === 'breakable' && (c.type === 'pendulum' || hit.speed > 340)) {
+            if (p.kind === 'glass' && (c.type === 'pendulum' || hit.speed > 210)) {
+              shatterPlatform(p);
+            } else if (p.kind === 'glass') {
+              audio.playChime(1.6);
+              p.flash = 1;
+            } else if (p.kind === 'breakable' && (c.type === 'pendulum' || hit.speed > 340)) {
               const dmg = c.type === 'pendulum' ? 2 : 1;
               p.hp -= dmg;
               p.flash = 1;
@@ -2716,6 +2745,76 @@
     }
   }
 
+  function drawQuarryRocksAndStalactites() {
+    ctx.save();
+    // Hanging jagged obsidian stalactites along the upper quarry ceiling
+    const spikes = [
+      { x: 64, w: 34, h: 48 },
+      { x: 158, w: 22, h: 32 },
+      { x: 268, w: 40, h: 56 },
+      { x: 408, w: 28, h: 38 },
+      { x: 560, w: 36, h: 44 },
+      { x: 706, w: 24, h: 30 },
+      { x: 842, w: 42, h: 54 },
+      { x: 968, w: 26, h: 36 },
+      { x: 1094, w: 38, h: 52 },
+    ];
+    for (let i = 0; i < spikes.length; i++) {
+      const sp = spikes[i];
+      const sg = ctx.createLinearGradient(sp.x, 0, sp.x, sp.h);
+      sg.addColorStop(0, '#0a0f18');
+      sg.addColorStop(0.65, '#131b26');
+      sg.addColorStop(1, i % 2 === 0 ? '#1b474a' : '#3a1f1b');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(sp.x - sp.w * 0.5, 0);
+      ctx.lineTo(sp.x + sp.w * 0.5, 0);
+      ctx.lineTo(sp.x + sp.w * 0.14, sp.h * 0.65);
+      ctx.lineTo(sp.x, sp.h);
+      ctx.lineTo(sp.x - sp.w * 0.18, sp.h * 0.58);
+      ctx.closePath();
+      ctx.fill();
+
+      // Vitric glass edge glint
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(116, 252, 232, 0.34)' : 'rgba(255, 162, 84, 0.28)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(sp.x - sp.w * 0.5, 0);
+      ctx.lineTo(sp.x - sp.w * 0.18, sp.h * 0.58);
+      ctx.lineTo(sp.x, sp.h);
+      ctx.stroke();
+    }
+
+    // Small decorative volcanic glass crystal clusters sprouting on basalt ledges
+    for (const p of state.platforms) {
+      if (!p.alive || p.kind !== 'basalt' || p.w < 160 || Math.abs(p.angle) > 0.05) continue;
+      const topY = p.y - p.h * 0.5;
+      const clusterX = p.x - p.w * 0.42;
+      const shards = [
+        { ox: -10, w: 10, h: 20, tilt: -0.26 },
+        { ox: 0, w: 12, h: 28, tilt: 0.06 },
+        { ox: 9, w: 9, h: 17, tilt: 0.3 },
+      ];
+      for (const sh of shards) {
+        ctx.save();
+        ctx.translate(clusterX + sh.ox, topY + 2);
+        ctx.rotate(sh.tilt);
+        ctx.fillStyle = 'rgba(22, 54, 62, 0.85)';
+        ctx.strokeStyle = 'rgba(104, 248, 228, 0.65)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-sh.w * 0.5, 0);
+        ctx.lineTo(0, -sh.h);
+        ctx.lineTo(sh.w * 0.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
   function drawPlatforms() {
     for (const p of state.platforms) {
       if (!p.alive) continue;
@@ -2726,9 +2825,78 @@
       const hw = p.w * 0.5;
       const hh = p.h * 0.5;
 
+      // Sculpted jagged volcanic underside for basalt ledges (quarried cliff look)
+      if (p.kind === 'basalt' && p.w >= 140 && p.h <= 70) {
+        const teeth = Math.max(4, Math.floor(p.w / 56));
+        ctx.fillStyle = '#0e1118';
+        ctx.beginPath();
+        ctx.moveTo(-hw + 4, hh - 2);
+        for (let i = 0; i < teeth; i++) {
+          const tx = -hw + ((i + 0.5) / teeth) * p.w;
+          const depth = 16 + ((i * 37 + Math.round(p.x)) % 22);
+          ctx.lineTo(tx, hh + depth);
+          const nx = -hw + ((i + 1) / teeth) * p.w;
+          ctx.lineTo(nx, hh + (i === teeth - 1 ? -2 : 4));
+        }
+        ctx.lineTo(hw - 4, hh - 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm magma rim reflection underneath basalt overhangs
+        ctx.strokeStyle = 'rgba(255, 114, 38, 0.34)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+
       // Drop shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
       ctx.fillRect(-hw + 3, -hh + 6, p.w, p.h);
+
+      if (p.kind === 'glass') {
+        // Translucent faceted volcanic glass rock obstacle
+        const gg = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        gg.addColorStop(0, p.flash > 0 ? 'rgba(235,255,252,0.95)' : 'rgba(92, 240, 224, 0.72)');
+        gg.addColorStop(0.45, 'rgba(18, 62, 74, 0.88)');
+        gg.addColorStop(1, 'rgba(24, 18, 28, 0.94)');
+        ctx.fillStyle = gg;
+
+        ctx.beginPath();
+        ctx.moveTo(0, -hh - 4);
+        ctx.lineTo(hw + 3, -hh * 0.25);
+        ctx.lineTo(hw, hh);
+        ctx.lineTo(-hw, hh);
+        ctx.lineTo(-hw - 3, -hh * 0.15);
+        ctx.closePath();
+        ctx.fill();
+
+        // Internal cleavage reflection planes
+        ctx.fillStyle = 'rgba(168, 255, 246, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(0, -hh - 4);
+        ctx.lineTo(hw * 0.45, -hh * 0.1);
+        ctx.lineTo(-hw * 0.2, hh * 0.35);
+        ctx.lineTo(-hw - 3, -hh * 0.15);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#9effef';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = '#4cf2d6';
+        ctx.shadowBlur = 10 + p.flash * 14;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Warm orange bottom bounce inside the volcanic glass
+        ctx.strokeStyle = 'rgba(255, 138, 52, 0.6)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-hw + 3, hh - 3);
+        ctx.lineTo(hw - 3, hh - 3);
+        ctx.stroke();
+
+        ctx.restore();
+        continue;
+      }
 
       // Fill material
       if (p.kind === 'iron' || p.kind === 'gate') ctx.fillStyle = ironPattern;
@@ -2746,14 +2914,14 @@
       } else if (p.kind === 'breakable') {
         ctx.strokeStyle = p.flash > 0 ? '#fff2be' : '#ff8a36';
       } else if (p.kind === 'iron') {
-        ctx.strokeStyle = 'rgba(180, 200, 220, 0.42)';
+        ctx.strokeStyle = 'rgba(180, 208, 226, 0.48)';
       } else {
-        ctx.strokeStyle = 'rgba(255, 160, 92, 0.25)';
+        ctx.strokeStyle = 'rgba(132, 232, 220, 0.24)';
       }
       ctx.stroke();
 
-      // Top highlight lip
-      ctx.fillStyle = 'rgba(255, 220, 175, 0.14)';
+      // Specular glass highlight lip along top surface
+      ctx.fillStyle = p.kind === 'basalt' ? 'rgba(138, 252, 236, 0.16)' : 'rgba(255, 220, 175, 0.16)';
       ctx.fillRect(-hw + 4, -hh + 2, p.w - 8, 4);
 
       // Details per material
@@ -2778,11 +2946,29 @@
         ctx.lineTo(0, hh - 14);
         ctx.stroke();
       } else if (p.kind === 'iron') {
-        ctx.fillStyle = 'rgba(255, 210, 150, 0.35)';
+        // Structural truss bracing across forged iron catwalks/ramps
+        ctx.strokeStyle = 'rgba(255, 190, 118, 0.16)';
+        ctx.lineWidth = 1.6;
+        const segs = Math.max(2, Math.floor(p.w / 38));
+        ctx.beginPath();
+        for (let i = 0; i < segs; i++) {
+          const sx = -hw + 8 + (i / segs) * (p.w - 16);
+          const nx = -hw + 8 + ((i + 1) / segs) * (p.w - 16);
+          ctx.moveTo(sx, hh - 4);
+          ctx.lineTo((sx + nx) * 0.5, -hh + 4);
+          ctx.lineTo(nx, hh - 4);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(255, 210, 150, 0.42)';
         ctx.beginPath();
         ctx.arc(-hw + 12, 0, 3, 0, Math.PI * 2);
         ctx.arc(hw - 12, 0, 3, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'basalt') {
+        // Warm magma underside rim bounce on basalt platforms
+        ctx.fillStyle = 'rgba(255, 112, 36, 0.18)';
+        ctx.fillRect(-hw + 4, hh - 5, p.w - 8, 3);
       }
 
       ctx.restore();
@@ -3185,7 +3371,43 @@
     ctx.fillStyle = lg;
     ctx.fill();
 
-    // Bubbles
+    // Incandescent bright crust crest line along the molten surface
+    ctx.strokeStyle = 'rgba(255, 246, 198, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = minX; x <= maxX; x += 26) {
+      const wy = LAVA_Y + Math.sin(x * 0.018 + state.time * 2.8) * 5 + Math.cos(x * 0.042 - state.time * 1.9) * 3;
+      if (x === minX) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+
+    // Drifting cooled obsidian slag plates bobbing on the magma flow
+    for (let i = 0; i < 9; i++) {
+      const span = WORLD_W + 240;
+      const sx = (((i * 190 + state.time * (14 + (i % 3) * 5)) % span) - 120);
+      const sy = LAVA_Y + Math.sin(sx * 0.018 + state.time * 2.8) * 4 + 6;
+      const sw = 34 + (i % 4) * 14;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.sin(state.time * 1.8 + i) * 0.06);
+      ctx.fillStyle = '#1d1212';
+      ctx.strokeStyle = '#ff9d3b';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-sw * 0.5, 0);
+      ctx.lineTo(-sw * 0.36, -6);
+      ctx.lineTo(sw * 0.38, -5);
+      ctx.lineTo(sw * 0.5, 1);
+      ctx.lineTo(sw * 0.34, 5);
+      ctx.lineTo(-sw * 0.38, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Bubbles & periodic molten splash sparks
     for (const b of state.lavaBubbles) {
       const lift = Math.sin(b.t) * 6;
       const r = b.r * (0.45 + 0.55 * Math.sin(b.t * 0.5));
@@ -3196,18 +3418,41 @@
         ctx.fill();
       }
     }
+    if (Math.random() < 0.14) {
+      spawnParticles(rand(40, WORLD_W - 40), LAVA_Y - 2, 1, {
+        speedMin: 80, speedMax: 190,
+        angleMin: -Math.PI * 0.72, angleMax: -Math.PI * 0.28,
+        colors: ['#fff2b8', '#ff9830', '#ff5218'],
+        sizeMin: 1.8, sizeMax: 3.6,
+        lifeMin: 0.35, lifeMax: 0.75,
+        gravity: 320,
+      });
+    }
     ctx.restore();
   }
 
   function drawParticlesAndFX() {
-    // Debris chunks
+    // Debris chunks (supports faceted glass diamond shards!)
     for (const d of state.debris) {
       ctx.save();
       ctx.globalAlpha = clamp(d.life, 0, 1);
       ctx.translate(d.x, d.y);
       ctx.rotate(d.angle);
       ctx.fillStyle = d.color;
-      ctx.fillRect(-d.w * 0.5, -d.h * 0.5, d.w, d.h);
+      if (d.diamond) {
+        ctx.strokeStyle = '#c8fff6';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -d.h * 0.6);
+        ctx.lineTo(d.w * 0.5, 0);
+        ctx.lineTo(0, d.h * 0.6);
+        ctx.lineTo(-d.w * 0.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(-d.w * 0.5, -d.h * 0.5, d.w, d.h);
+      }
       ctx.restore();
     }
 
@@ -3404,6 +3649,7 @@
     }
 
     drawBackground();
+    drawQuarryRocksAndStalactites();
     drawVents();
     drawCrucible();
     drawPlates();
@@ -3480,6 +3726,12 @@
         if (state.spawnMode === 'orb') state.circles.push(makeOrb(pt.x, pt.y, true));
         else if (state.spawnMode === 'crate') state.boxes.push(makeCrate(pt.x, pt.y, 44, 44, 0, true));
         else if (state.spawnMode === 'bomb') state.circles.push(makeBomb(pt.x, pt.y, true));
+        else if (state.spawnMode === 'glass') {
+          state.platforms.push({
+            x: pt.x, y: pt.y, w: 32, h: 60, angle: (Math.random() - 0.5) * 0.28,
+            kind: 'glass', hp: 1, maxHp: 1, alive: true, flash: 0, extra: true,
+          });
+        }
         spawnShockwave(pt.x, pt.y, 48, 'rgba(255, 210, 120, 0.8)', 3, 0.22);
         audio.playImpact(180, false);
         return;
@@ -3671,6 +3923,7 @@
   ui.btnClearSandbox.addEventListener('click', () => {
     state.circles = state.circles.filter((c) => !c.extra);
     state.boxes = state.boxes.filter((b) => !b.extra);
+    state.platforms = state.platforms.filter((p) => !p.extra);
     spawnFloatText(WORLD_W * 0.5, 110, 'CLEARED EXTRA OBJECTS', '#ffd47a');
   });
 
