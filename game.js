@@ -254,6 +254,7 @@
     parLabel: document.getElementById('par-label'),
     timerValue: document.getElementById('timer-value'),
     pressureFill: document.getElementById('pressure-fill'),
+    pressureReadout: document.getElementById('pressure-readout'),
     levelSelect: document.getElementById('level-select'),
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
@@ -1039,25 +1040,17 @@
     state.bumpers = def.bumpers.map((b) => ({ ...b, flash: 0 }));
     state.vents = def.vents.map((v) => ({ ...v }));
     state.plates = def.plates.map((p) => ({ ...p, pressed: false, pressAnim: 0 }));
-    state.airBladders = (def.bladders || []).map((bl) => ({
-      ...bl,
-      r: 26,
-      compress: 0,      // 0 = inflated, 1 = fully compressed
-      compressVel: 0,
-      cooldown: 0,
-      glow: 0,
-      hovered: false,
-      inRange: false,
-      extra: false,
-    }));
-    state.pipePulses = [];
-    state.forgeAirflow = 0.2;
     state.vitricBellows = {
       x: Math.min(WORLD_W - 76, def.crucible.x + 86),
       y: def.crucible.y + 8,
       pumpPhase: 0,
       surge: 0,
+      tankPressure: 108,  // kPa (slightly above atmospheric 101.3 kPa baseline)
+      airflowLs: 21,      // Torricelli orifice airflow L/s
     };
+    state.airBladders = (def.bladders || []).map((bl) => makeAirBladder(bl, false));
+    state.pipePulses = [];
+    state.forgeAirflow = 0.2;
     state.particles = [];
     state.shockwaves = [];
     state.debris = [];
@@ -2287,11 +2280,57 @@
       }
     }
 
-    // Send a pressurized air pulse through the connected glass pipe to the Vitric Edge Bellows!
+    // Compress bladder volume sharply (Boyle's Law: P = P_atm * n / V)
+    bl.volume = clamp(1.0 - 0.72 * powerMult, 0.26, 0.7);
+    bl.pressure = P_ATM * (bl.gas / bl.volume);
+
+    // Inject high-pressure wave into node 0 of the conduit delay line
+    const peakWaveP = Math.min(340, bl.pressure);
+    if (bl.pipeNodes && bl.pipeNodes.length > 0) {
+      bl.pipeNodes[0] = Math.max(bl.pipeNodes[0], peakWaveP);
+    }
+
+    // Also launch a visible pressurized pulse synced to the pipe's physical delay!
     spawnPipePulse(bl, 0.34 * powerMult);
 
-    spawnFloatText(bl.x, bl.y - 38, 'AIR → FORGE', '#80ffe8');
+    const delayMs = Math.round((bl.pipeDelay || 0.7) * 1000);
+    spawnFloatText(bl.x, bl.y - 42, `${Math.round(bl.pressure)} kPa · ${delayMs}ms`, '#80ffe8');
     return true;
+  }
+
+  // ── Simplified Pneumatic Physics Constants ─────────────────────────────
+  const P_ATM = 101.3;            // Atmospheric baseline pressure (kPa)
+  const PIPE_NODES = 7;           // Delay-line discrete pressure segments per pipe
+  const PIPE_WAVE_SPEED = 540;    // Pressure propagation speed (px/s)
+  const TANK_MAX_GAUGE = 135;     // Max gauge pressure above atm (kPa)
+  const NOZZLE_COEFF = 8.4;       // Torricelli orifice coeff: Q = C * sqrt(dP) (L/s)
+
+  function makeAirBladder(def, extra = false) {
+    const bl = {
+      ...def,
+      r: 26,
+      compress: 0,
+      compressVel: 0,
+      cooldown: 0,
+      glow: 0,
+      hovered: false,
+      inRange: false,
+      extra,
+      // Boyle's law compression state (P = P_atm * n / V)
+      volume: 1.0,
+      gas: 1.0,
+      pressure: P_ATM,
+      // Conduit delay line state
+      pipeNodes: Array(PIPE_NODES).fill(P_ATM),
+      pipeLength: 420,
+      pipeDelay: 0.78,
+    };
+    if (state.vitricBellows) {
+      const len = estimateBezierLength(getPipeCurve(bl, state.vitricBellows));
+      bl.pipeLength = len;
+      bl.pipeDelay = clamp(len / PIPE_WAVE_SPEED, 0.32, 1.9);
+    }
+    return bl;
   }
 
   // ── Connected Vitric Edge Bellows & Glass Conduit Pipes ────────────────
@@ -2305,6 +2344,17 @@
     return { x0, y0, cx, cy, x2, y2 };
   }
 
+  function estimateBezierLength(c) {
+    let len = 0;
+    let prev = evalQuadBezier(c, 0);
+    for (let i = 1; i <= 12; i++) {
+      const pt = evalQuadBezier(c, i / 12);
+      len += dist(prev.x, prev.y, pt.x, pt.y);
+      prev = pt;
+    }
+    return Math.max(120, len);
+  }
+
   function evalQuadBezier(c, t) {
     const mt = 1 - t;
     return {
@@ -2315,11 +2365,18 @@
 
   function spawnPipePulse(bl, boost = 0.34) {
     if (!state.vitricBellows) return;
+    const curve = getPipeCurve(bl, state.vitricBellows);
+    const len = estimateBezierLength(curve);
+    bl.pipeLength = len;
+    bl.pipeDelay = clamp(len / PIPE_WAVE_SPEED, 0.32, 1.9);
+    // Slight viscous pressure loss for longer conduit pipes
+    const attenuation = clamp(1 - (len / 2800), 0.72, 1.0);
     state.pipePulses.push({
       bladder: bl,
       t: 0,
-      speed: 1.38,
-      boost,
+      speed: 1 / bl.pipeDelay,
+      boost: boost * attenuation,
+      pressure: bl.pressure,
     });
   }
 
@@ -2327,13 +2384,61 @@
     const vb = state.vitricBellows;
     if (!vb) return;
 
-    // Advance pressurized air pulses traveling along glass conduit pipes
+    // 1. Update each bladder's Boyle's law compression & conduit delay-line pressure wave
+    let totalInflow = 0;
+    for (const bl of state.airBladders) {
+      // Re-compute physical conduit length / delay in case viewport/sandbox changed
+      const len = estimateBezierLength(getPipeCurve(bl, vb));
+      bl.pipeLength = len;
+      bl.pipeDelay = clamp(len / PIPE_WAVE_SPEED, 0.32, 1.9);
+
+      // Bladder volume tracks visual accordion compression
+      bl.volume = clamp(1.0 - Math.max(0, bl.compress) * 0.72, 0.26, 1.0);
+      // Discharge gas down conduit when internal pressure exceeds atmospheric/node 0
+      const p0 = bl.pipeNodes[0];
+      const targetP = P_ATM * (bl.gas / bl.volume);
+      bl.pressure = clamp(targetP, P_ATM * 0.85, 390);
+      if (bl.pressure > p0) {
+        const qOut = (bl.pressure - p0) * 0.012 * dt;
+        bl.gas = Math.max(0.45, bl.gas - qOut * 0.25);
+        bl.pipeNodes[0] += (bl.pressure - p0) * Math.min(0.45, dt * 7.5);
+      }
+      // Intake check-valve refills bladder smoothly with fresh air as it re-inflates
+      if (bl.compress < 0.25) {
+        bl.gas = lerp(bl.gas, bl.volume, Math.min(1, dt * 4.2));
+      }
+
+      // Propagate pressure waves down discrete delay-line pipe segments (with viscous loss)
+      const conduct = clamp(PIPE_WAVE_SPEED / len, 0.55, 2.2) * 3.8 * dt;
+      const loss = Math.pow(0.84, dt * 6);
+      const next = bl.pipeNodes.slice();
+      for (let i = 0; i < PIPE_NODES - 1; i++) {
+        const dp = bl.pipeNodes[i] - bl.pipeNodes[i + 1];
+        const flow = dp * Math.min(0.42, conduct);
+        next[i] -= flow * 0.58;
+        next[i + 1] += flow * 0.92;
+      }
+      for (let i = 0; i < PIPE_NODES; i++) {
+        next[i] = P_ATM + Math.max(0, (next[i] - P_ATM) * loss);
+      }
+      bl.pipeNodes = next;
+
+      // Final node drains into Vitric Edge Bellows surge tank when above tank pressure
+      const endP = bl.pipeNodes[PIPE_NODES - 1];
+      if (endP > vb.tankPressure) {
+        const dP = endP - vb.tankPressure;
+        totalInflow += dP * 0.85;
+        bl.pipeNodes[PIPE_NODES - 1] -= dP * Math.min(0.45, dt * 6);
+      }
+    }
+
+    // 2. Advance visible pressurized air pulse orbs (matched 1:1 to real pipe delay!)
     for (let i = state.pipePulses.length - 1; i >= 0; i--) {
       const pp = state.pipePulses[i];
       pp.t += pp.speed * dt;
       if (pp.t >= 1) {
-        // Delivered air surge into the connected Vitric Edge Bellows & Forge!
-        state.forgeAirflow = clamp(state.forgeAirflow + pp.boost, 0.18, 1.0);
+        const pGain = pp.boost * TANK_MAX_GAUGE;
+        vb.tankPressure = clamp(vb.tankPressure + pGain, P_ATM, P_ATM + TANK_MAX_GAUGE);
         vb.surge = 1.0;
         state.pipePulses.splice(i, 1);
 
@@ -2350,17 +2455,26 @@
             gravity: -140,
           });
         }
-        const pct = Math.round(state.forgeAirflow * 100);
-        spawnFloatText(vb.x - 10, vb.y - 54, `AIRFLOW ${pct}%`, pct >= 70 ? '#ffd473' : '#78ffe4');
+        spawnFloatText(vb.x - 10, vb.y - 58, `${Math.round(vb.tankPressure)} kPa`, vb.tankPressure >= 185 ? '#ffd473' : '#78ffe4');
       }
     }
 
-    // Gentle airflow decay back to simmering baseline so pumping stays rewarding
-    const baseAirflow = 0.2;
-    const decayRate = state.forgeAirflow > 0.6 ? 0.09 : 0.055;
-    if (state.forgeAirflow > baseAirflow) {
-      state.forgeAirflow = Math.max(baseAirflow, state.forgeAirflow - decayRate * dt);
+    // 3. Vitric Edge Bellows surge-tank mass balance & Torricelli orifice airflow
+    // Q_forge = C_nozzle * sqrt(max(0, P_tank - P_atm))
+    const baseTankP = P_ATM + 8; // simmering draft (~109 kPa)
+    vb.tankPressure = clamp(vb.tankPressure + totalInflow * dt, baseTankP, P_ATM + TANK_MAX_GAUGE);
+    const gaugeP = Math.max(0, vb.tankPressure - P_ATM);
+    vb.airflowLs = NOZZLE_COEFF * Math.sqrt(gaugeP); // realistic nonlinear orifice flow (L/s)
+
+    // Gradual tank exhaust / forge consumption (creates authentic pressure lag)
+    const consumeRate = 0.085 * vb.airflowLs + 0.45;
+    if (vb.tankPressure > baseTankP) {
+      vb.tankPressure = Math.max(baseTankP, vb.tankPressure - consumeRate * dt);
     }
+
+    // Map physical tank gauge pressure into normalized gameplay factor (0.20 .. 1.0)
+    const targetAf = clamp(0.18 + ((vb.tankPressure - P_ATM) / TANK_MAX_GAUGE) * 0.82, 0.18, 1.0);
+    state.forgeAirflow = lerp(state.forgeAirflow, targetAf, Math.min(1, dt * 8));
 
     // Animate Vitric Edge Bellows pumping faster when stoked
     vb.pumpPhase += dt * (2.4 + state.forgeAirflow * 7.8);
@@ -2397,23 +2511,36 @@
       ctx.quadraticCurveTo(curve.cx, curve.cy, curve.x2, curve.y2);
       ctx.stroke();
 
-      // Inner translucent vitric glass conduit glow
-      const glowAlpha = 0.22 + state.forgeAirflow * 0.45 + bl.glow * 0.3;
-      ctx.strokeStyle = `rgba(76, 242, 214, ${glowAlpha})`;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(curve.x0, curve.y0);
-      ctx.quadraticCurveTo(curve.cx, curve.cy, curve.x2, curve.y2);
-      ctx.stroke();
+      // Segment-by-segment pressure wave color along the delay line!
+      const nodes = bl.pipeNodes || [P_ATM, P_ATM];
+      const segs = nodes.length - 1;
+      for (let i = 0; i < segs; i++) {
+        const t0 = i / segs;
+        const t1 = (i + 1) / segs;
+        const a = evalQuadBezier(curve, t0);
+        const b = evalQuadBezier(curve, t1);
+        const localP = (nodes[i] + nodes[i + 1]) * 0.5;
+        const norm = clamp((localP - P_ATM) / 145, 0, 1);
+
+        const r = Math.round(lerp(56, 255, norm));
+        const g = Math.round(lerp(220, 212, norm));
+        const blc = Math.round(lerp(200, 96, norm));
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${blc}, ${0.24 + norm * 0.72})`;
+        ctx.lineWidth = 4.6 + norm * 3.0;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
 
       // Animated dashed airflow streaks rushing toward the forge
       ctx.save();
       ctx.strokeStyle = state.forgeAirflow > 0.65
         ? 'rgba(255, 232, 160, 0.85)'
         : 'rgba(182, 255, 244, 0.65)';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2;
       ctx.setLineDash([8, 18]);
-      ctx.lineDashOffset = -state.time * (38 + state.forgeAirflow * 130);
+      ctx.lineDashOffset = -state.time * (36 + (vb.airflowLs || 20) * 1.9);
       ctx.beginPath();
       ctx.moveTo(curve.x0, curve.y0);
       ctx.quadraticCurveTo(curve.cx, curve.cy, curve.x2, curve.y2);
@@ -2425,13 +2552,13 @@
     for (const pp of state.pipePulses) {
       const curve = getPipeCurve(pp.bladder, vb);
       const pt = evalQuadBezier(curve, clamp(pp.t, 0, 1));
-      const pg = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, 18);
+      const pg = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, 19);
       pg.addColorStop(0, '#ffffff');
-      pg.addColorStop(0.45, '#4cf2d6');
+      pg.addColorStop(0.45, pp.pressure > 220 ? '#ffd070' : '#4cf2d6');
       pg.addColorStop(1, 'rgba(76, 242, 214, 0)');
       ctx.fillStyle = pg;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 18, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, 19, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -2511,7 +2638,10 @@
     ctx.fillStyle = '#fff5e0';
     ctx.font = 'bold 9.5px ui-monospace, Menlo, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(`${Math.round(af * 100)}%`, 0, 29);
+    ctx.fillText(`${Math.round(vb.tankPressure || P_ATM)} kPa`, 0, 29);
+    ctx.fillStyle = '#7fffe8';
+    ctx.font = 'bold 8.5px ui-monospace, Menlo, monospace';
+    ctx.fillText(`${Math.round(vb.airflowLs || 0)} L/s`, 0, 40);
 
     ctx.restore();
   }
@@ -4397,11 +4527,9 @@
             kind: 'glass', hp: 1, maxHp: 1, alive: true, flash: 0, extra: true,
           });
         } else if (state.spawnMode === 'bladder') {
-          state.airBladders.push({
+          state.airBladders.push(makeAirBladder({
             x: pt.x, y: pt.y, angle: -0.55, range: 350, force: 980,
-            r: 26, compress: 0, compressVel: 0, cooldown: 0, glow: 0,
-            hovered: false, inRange: false, extra: true,
-          });
+          }, true));
         }
         spawnShockwave(pt.x, pt.y, 48, 'rgba(255, 210, 120, 0.8)', 3, 0.22);
         audio.playImpact(180, false);
@@ -4640,11 +4768,20 @@
         const pct = Math.round(clamp((state.charge.time / MAX_CHARGE_TIME) * 100, 12, 100));
         ui.pressureFill.style.width = `${pct}%`;
         ui.pressureFill.classList.toggle('is-stoked', state.forgeAirflow > 0.62);
+        if (ui.pressureReadout) {
+          const chargeKpa = Math.round(P_ATM + (pct / 100) * 145);
+          ui.pressureReadout.textContent = `${chargeKpa} kPa`;
+        }
       } else {
-        // Show live connected Forge Airflow in the top HUD Pressure bar
+        // Show live connected Forge Pressure (kPa) & Airflow (L/s)
         const afPct = Math.round(clamp(state.forgeAirflow * 100, 10, 100));
         ui.pressureFill.style.width = `${afPct}%`;
         ui.pressureFill.classList.toggle('is-stoked', state.forgeAirflow > 0.62);
+        if (ui.pressureReadout && state.vitricBellows) {
+          const kpa = Math.round(state.vitricBellows.tankPressure);
+          const ls = Math.round(state.vitricBellows.airflowLs);
+          ui.pressureReadout.textContent = `${kpa} kPa · ${ls} L/s`;
+        }
       }
 
       accum += rawDt;
