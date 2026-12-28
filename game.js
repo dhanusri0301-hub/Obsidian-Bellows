@@ -1217,6 +1217,22 @@
         shatterPlatform(p);
       }
     }
+
+    // Knockback impulse on the Forge Keeper player
+    if (state.player) {
+      const pl = state.player;
+      const dx = pl.x - bomb.x;
+      const dy = pl.y - bomb.y;
+      const d = Math.hypot(dx, dy);
+      if (d < blastR && d > 0.001) {
+        const falloff = 1 - d / blastR;
+        pl.vx += (dx / d) * 540 * falloff;
+        pl.vy += (dy / d) * 480 * falloff - 180 * falloff;
+        pl.grounded = false;
+        pl.squashX = 0.78;
+        pl.squashY = 1.25;
+      }
+    }
   }
 
   // ── Bellows Blast & Inhale Actions ─────────────────────────────────────
@@ -1647,6 +1663,7 @@
       w: 28, h: 42, r: 16,
       facing: 1,
       grounded: false,
+      onSurface: null,
       coyoteTimer: 0,
       jumpBuffer: 0,
       jumpHeld: false,
@@ -1654,8 +1671,239 @@
       tilt: 0,
       squashX: 1, squashY: 1,
       invuln: 0,
+      lastHitAt: 0,
       cloak: Array.from({ length: 5 }, () => ({ x, y })),
     };
+  }
+
+  // Unified collision solver: Player capsule (head + body) vs platforms, rocks,
+  // levers, gates, crucible, crates, bumpers, Ember Core, bombs, and pendulums.
+  function resolvePlayerCollisions(p, subDt) {
+    // 1. World chamber boundaries (left, right, ceiling)
+    if (p.x < p.w * 0.5 + 8) { p.x = p.w * 0.5 + 8; if (p.vx < 0) p.vx = 0; }
+    if (p.x > WORLD_W - p.w * 0.5 - 8) { p.x = WORLD_W - p.w * 0.5 - 8; if (p.vx > 0) p.vx = 0; }
+    if (p.y < p.h * 0.5 + 8) { p.y = p.h * 0.5 + 8; if (p.vy < 0) p.vy = 0; }
+
+    // Helper: test a single circle part against an oriented box & write back offset
+    const resolveCapsulePart = (offY, rad, ox, oy, ow, oh, oAngle, restitution, dynamicInfo) => {
+      const part = { x: p.x, y: p.y + offY, vx: p.vx, vy: p.vy, r: rad, invMass: 0.45, angVel: 0 };
+      const hit = collideCircleWithOBB(part, ox, oy, ow, oh, oAngle, restitution, dynamicInfo);
+      if (hit) {
+        p.x = part.x;
+        p.y = part.y - offY;
+        p.vx = part.vx;
+        p.vy = part.vy;
+      }
+      return hit;
+    };
+
+    const now = performance.now();
+
+    // 2. Platforms, iron ramps, gates, breakable basalt & volcanic glass rocks
+    for (const pl of state.platforms) {
+      if (!pl.alive) continue;
+      // Dual-circle capsule (feet/torso + helmet/head) prevents ceiling & corner clipping
+      const bodyHit = resolveCapsulePart(6, 15, pl.x, pl.y, pl.w, pl.h, pl.angle, 0.0, null);
+      const headHit = resolveCapsulePart(-9, 12, pl.x, pl.y, pl.w, pl.h, pl.angle, 0.0, null);
+      const hit = bodyHit && (!headHit || bodyHit.speed >= headHit.speed) ? bodyHit : headHit;
+
+      if (bodyHit && bodyHit.ny < -0.52) {
+        p.grounded = true;
+        p.onSurface = pl.kind;
+      }
+
+      if (hit && hit.speed > 130) {
+        if (pl.kind === 'glass') {
+          if (hit.speed > 255) {
+            shatterPlatform(pl);
+          } else if (now - p.lastHitAt > 140) {
+            p.lastHitAt = now;
+            pl.flash = 1;
+            audio.playChime(1.55);
+            spawnParticles(hit.cx, hit.cy, 5, {
+              speedMin: 40, speedMax: 130,
+              colors: ['#bafff4', '#4cf2d6'],
+              sizeMin: 1.5, sizeMax: 3,
+              lifeMin: 0.14, lifeMax: 0.3,
+              gravity: 180,
+            });
+          }
+        } else if (pl.kind === 'breakable' && hit.speed > 220 && now - p.lastHitAt > 180) {
+          p.lastHitAt = now;
+          pl.flash = 0.7;
+          audio.playImpact(hit.speed, false);
+          spawnParticles(hit.cx, hit.cy, 5, {
+            speedMin: 40, speedMax: 120,
+            colors: ['#ff8a36', '#704438'],
+            sizeMin: 1.8, sizeMax: 3.2,
+            lifeMin: 0.15, lifeMax: 0.32,
+            gravity: 240,
+          });
+        }
+      }
+    }
+
+    // 3. Hinged iron levers (see-saws) — player weight tips them physically
+    for (const l of state.levers) {
+      const hit = resolveCapsulePart(6, 15, l.px, l.py, l.w, l.h, l.angle, 0.0, { kind: 'lever', ref: l });
+      resolveCapsulePart(-9, 12, l.px, l.py, l.w, l.h, l.angle, 0.0, { kind: 'lever', ref: l });
+      if (hit && hit.ny < -0.52) {
+        p.grounded = true;
+        p.onSurface = 'lever';
+        const rx = p.x - l.px;
+        l.angVel += (rx * 1.15 * subDt) / (l.inertia * 0.002);
+      }
+    }
+
+    // 4. Rune Crucible basin walls (solid rims so player can stand/step on edge)
+    if (state.crucible) {
+      const cr = state.crucible;
+      const lipWalls = [
+        { x: cr.x - cr.w * 0.54, y: cr.y + 8, w: 12, h: 42, angle: -0.22 },
+        { x: cr.x + cr.w * 0.54, y: cr.y + 8, w: 12, h: 42, angle: 0.22 },
+        { x: cr.x, y: cr.y + 28, w: cr.w, h: 12, angle: 0 },
+      ];
+      for (const lw of lipWalls) {
+        const hit = resolveCapsulePart(6, 15, lw.x, lw.y, lw.w, lw.h, lw.angle, 0.0, null);
+        if (hit && hit.ny < -0.52) {
+          p.grounded = true;
+          p.onSurface = 'crucible';
+        }
+      }
+    }
+
+    // 5. Dynamic Obsidian Crates (handles inside/outside cleanly + standable top + push)
+    for (const b of state.boxes) {
+      if (!b.alive) continue;
+      const cp = closestPointOnOBB(p.x, p.y + 5, b.x, b.y, b.w, b.h, b.angle);
+      const dx = p.x - cp.x;
+      const dy = (p.y + 5) - cp.y;
+      const d = Math.hypot(dx, dy);
+      const pr = 16;
+
+      if (d < pr || cp.inside) {
+        let nx, ny, pen;
+        if (cp.inside) {
+          const hw = b.w * 0.5;
+          const hh = b.h * 0.5;
+          const penX = hw - Math.abs(cp.localX);
+          const penY = hh - Math.abs(cp.localY);
+          const cos = Math.cos(b.angle);
+          const sin = Math.sin(b.angle);
+          if (penX < penY) {
+            const s = cp.localX >= 0 ? 1 : -1;
+            nx = s * cos; ny = s * sin; pen = penX + pr;
+          } else {
+            const s = cp.localY >= 0 ? 1 : -1;
+            nx = -s * sin; ny = s * cos; pen = penY + pr;
+          }
+        } else if (d > 0.0001) {
+          nx = dx / d; ny = dy / d; pen = pr - d;
+        } else {
+          nx = 0; ny = -1; pen = pr;
+        }
+
+        // Separate player & crate smoothly
+        p.x += nx * pen * 0.68;
+        p.y += ny * pen * 0.68;
+        b.x -= nx * pen * 0.32;
+        b.y -= ny * pen * 0.32;
+
+        if (ny < -0.52) {
+          p.grounded = true;
+          p.onSurface = 'crate';
+          if (p.vy > b.vy) p.vy = b.vy;
+        } else {
+          const push = clamp(p.vx * 0.92, -245, 245);
+          b.vx += (push - b.vx * 0.3) * subDt * 12;
+          b.angVel += -nx * 0.14 * subDt;
+        }
+      }
+      // Also prevent helmet clipping into overhead hanging crates
+      resolveCapsulePart(-9, 12, b.x, b.y, b.w, b.h, b.angle, 0.0, { kind: 'box', ref: b });
+    }
+
+    // 6. Crystal Chime Bumpers (bouncy harmonic deflect!)
+    for (const bm of state.bumpers) {
+      const dx = p.x - bm.x;
+      const dy = p.y - bm.y;
+      const d = Math.hypot(dx, dy);
+      const minD = bm.r + 17;
+      if (d < minD && d > 0.0001) {
+        const nx = dx / d;
+        const ny = dy / d;
+        p.x = bm.x + nx * minD;
+        p.y = bm.y + ny * minD;
+        p.vx = nx * 415;
+        p.vy = Math.min(-345, ny * 465);
+        p.grounded = false;
+        bm.flash = 1.0;
+        audio.playChime(bm.pitch || 1);
+        spawnShockwave(bm.x, bm.y, bm.r + 44, 'rgba(76, 242, 214, 0.9)', 4, 0.25);
+        spawnParticles(bm.x + nx * bm.r, bm.y + ny * bm.r, 8, {
+          speedMin: 70, speedMax: 210,
+          colors: ['#4cf2d6', '#b8fff0', '#ffd984'],
+          gravity: 90,
+        });
+      }
+    }
+
+    // 7. Interactive circular bodies (Ember Core, Brimstone Bombs, Iron Pendulum)
+    for (const c of state.circles) {
+      if (!c.alive) continue;
+      const dx = c.x - p.x;
+      const dy = c.y - (p.y + 3);
+      const d = Math.hypot(dx, dy);
+      const minD = c.r + 16;
+      if (d < minD && d > 0.0001) {
+        const nx = dx / d;
+        const ny = dy / d;
+        const pen = minD - d;
+
+        if (c.type === 'pendulum') {
+          // Heavy hanging wrecking sphere pushes player back cleanly and swings tangentially
+          p.x -= nx * pen * 0.78;
+          p.y -= ny * pen * 0.78;
+          c.x += nx * pen * 0.22;
+          c.y += ny * pen * 0.22;
+          const relVx = p.vx - c.vx;
+          const relVy = p.vy - c.vy;
+          const vn = relVx * nx + relVy * ny;
+          if (vn > 0) {
+            c.vx += nx * vn * 0.42;
+            c.vy += ny * vn * 0.42;
+            p.vx -= nx * Math.max(90, vn * 0.8);
+            if (Math.abs(vn) > 130 && now - p.lastHitAt > 120) {
+              p.lastHitAt = now;
+              audio.playImpact(vn, true);
+              state.shake = Math.max(state.shake, Math.min(6, vn * 0.015));
+            }
+          }
+        } else {
+          p.x -= nx * pen * 0.42;
+          p.y -= ny * pen * 0.42;
+          c.x += nx * pen * 0.58;
+          c.y += ny * pen * 0.58;
+          const relVx = p.vx - c.vx;
+          const relVy = p.vy - c.vy;
+          const vn = relVx * nx + relVy * ny;
+          if (vn > 0) {
+            const boost = Math.max(115, vn * 1.18);
+            c.vx += nx * boost * c.invMass * 1.15;
+            c.vy += ny * boost * c.invMass * 0.85 - (c.type === 'orb' && Math.abs(nx) > 0.4 ? 50 : 0);
+            p.vx -= nx * vn * 0.24;
+            if (c.type === 'bomb' && vn > 230 && c.fuse < 0) {
+              c.fuse = 0.26;
+              spawnFloatText(c.x, c.y - 26, 'IGNITED!', '#ffbf5e');
+            }
+            if (Math.abs(vn) > 120 && now - p.lastHitAt > 100) {
+              p.lastHitAt = now;
+              audio.playImpact(vn, false);
+            }
+          }
+        }
+      }
+    }
   }
 
   function stepPlayer(dt) {
@@ -1682,15 +1930,10 @@
     }
 
     // Coyote time & jump buffering for crisp platforming feel
-    if (p.grounded) {
-      p.coyoteTimer = 0.12;
-    } else {
-      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
-    }
+    if (p.grounded) p.coyoteTimer = 0.12;
+    else p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
 
-    if (p.jumpBuffer > 0) {
-      p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
-    }
+    if (p.jumpBuffer > 0) p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
 
     if (p.jumpBuffer > 0 && p.coyoteTimer > 0) {
       p.vy = -jumpSpeed;
@@ -1723,43 +1966,19 @@
       }
     }
 
-    // Clamp terminal velocity & integrate position
+    // Clamp terminal velocity & sub-stepped integrate + collision resolution
     p.vy = clamp(p.vy, -760, 880);
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-
-    // World bounds
-    if (p.x < p.w * 0.5 + 8) { p.x = p.w * 0.5 + 8; if (p.vx < 0) p.vx = 0; }
-    if (p.x > WORLD_W - p.w * 0.5 - 8) { p.x = WORLD_W - p.w * 0.5 - 8; if (p.vx > 0) p.vx = 0; }
-    if (p.y < p.h * 0.5 + 8) { p.y = p.h * 0.5 + 8; if (p.vy < 0) p.vy = 0; }
-
-    // Collide capsule/circle body against static platforms, gates & levers
     const wasGrounded = p.grounded;
     p.grounded = false;
-    const body = { x: p.x, y: p.y + 4, vx: p.vx, vy: p.vy, r: 17, invMass: 0.45, angVel: 0 };
+    p.onSurface = null;
 
-    for (const pl of state.platforms) {
-      if (!pl.alive) continue;
-      const hit = collideCircleWithOBB(body, pl.x, pl.y, pl.w, pl.h, pl.angle, 0.0, null);
-      if (hit && hit.ny < -0.52) {
-        p.grounded = true;
-      }
+    const pSub = 2;
+    const subDt = dt / pSub;
+    for (let s = 0; s < pSub; s++) {
+      p.x += p.vx * subDt;
+      p.y += p.vy * subDt;
+      resolvePlayerCollisions(p, subDt);
     }
-
-    for (const l of state.levers) {
-      const hit = collideCircleWithOBB(body, l.px, l.py, l.w, l.h, l.angle, 0.0, { kind: 'lever', ref: l });
-      if (hit && hit.ny < -0.52) {
-        p.grounded = true;
-        // Player weight gently tips the see-saw
-        const rx = body.x - l.px;
-        l.angVel += (rx * 1.15 * dt) / (l.inertia * 0.002);
-      }
-    }
-
-    p.x = body.x;
-    p.y = body.y - 4;
-    p.vx = body.vx;
-    p.vy = body.vy;
 
     // Gentle landing squash feedback
     if (!wasGrounded && p.grounded) {
@@ -1768,87 +1987,11 @@
       spawnParticles(p.x, p.y + p.h * 0.5, 6, {
         speedMin: 30, speedMax: 110,
         angleMin: -Math.PI, angleMax: 0,
-        colors: ['#88ffe8', '#ffb870'],
+        colors: p.onSurface === 'glass' ? ['#9effef', '#4cf2d6'] : ['#88ffe8', '#ffb870'],
         sizeMin: 1.8, sizeMax: 3.4,
         lifeMin: 0.14, lifeMax: 0.28,
         gravity: 220,
       });
-    }
-
-    // Bounce off crystal chime bumpers
-    for (const bm of state.bumpers) {
-      const dx = p.x - bm.x;
-      const dy = p.y - bm.y;
-      const d = Math.hypot(dx, dy);
-      const minD = bm.r + 17;
-      if (d < minD && d > 0.001) {
-        const nx = dx / d;
-        const ny = dy / d;
-        p.x = bm.x + nx * minD;
-        p.y = bm.y + ny * minD;
-        p.vx = nx * 410;
-        p.vy = Math.min(-340, ny * 460);
-        p.grounded = false;
-        bm.flash = 1.0;
-        audio.playChime(bm.pitch || 1);
-        spawnShockwave(bm.x, bm.y, bm.r + 42, 'rgba(76, 242, 214, 0.9)', 4, 0.24);
-      }
-    }
-
-    // Push & nudge dynamic crates
-    for (const b of state.boxes) {
-      if (!b.alive) continue;
-      const cp = closestPointOnOBB(p.x, p.y + 4, b.x, b.y, b.w, b.h, b.angle);
-      const dx = p.x - cp.x;
-      const dy = (p.y + 4) - cp.y;
-      const d = Math.hypot(dx, dy);
-      const pr = 17;
-      if (d < pr && d > 0.001) {
-        const nx = dx / d;
-        const ny = dy / d;
-        const pen = pr - d;
-        p.x += nx * pen * 0.65;
-        p.y += ny * pen * 0.65;
-        b.x -= nx * pen * 0.35;
-        b.y -= ny * pen * 0.35;
-        if (ny < -0.55) {
-          p.grounded = true;
-          if (p.vy > 0) p.vy = 0;
-        } else {
-          // Horizontal push transfer
-          const push = clamp(p.vx * 0.9, -240, 240);
-          b.vx += (push - b.vx * 0.35) * dt * 10;
-          b.angVel += -nx * 0.12 * dt;
-        }
-      }
-    }
-
-    // Nudge Ember Core, Bombs, and Pendulum when walking/jumping into them
-    for (const c of state.circles) {
-      if (!c.alive) continue;
-      const dx = c.x - p.x;
-      const dy = c.y - (p.y + 2);
-      const d = Math.hypot(dx, dy);
-      const minD = c.r + 17;
-      if (d < minD && d > 0.001) {
-        const nx = dx / d;
-        const ny = dy / d;
-        const pen = minD - d;
-        p.x -= nx * pen * 0.45;
-        p.y -= ny * pen * 0.45;
-        c.x += nx * pen * 0.55;
-        c.y += ny * pen * 0.55;
-        const relVx = p.vx - c.vx;
-        const relVy = p.vy - c.vy;
-        const vn = relVx * nx + relVy * ny;
-        if (vn > 0) {
-          const boost = Math.max(115, vn * 1.18);
-          c.vx += nx * boost * c.invMass * 1.15;
-          c.vy += ny * boost * c.invMass * 0.85 - (c.type === 'orb' && Math.abs(nx) > 0.4 ? 52 : 0);
-          p.vx -= nx * vn * 0.25;
-          if (Math.abs(vn) > 120) audio.playImpact(vn, c.type === 'pendulum');
-        }
-      }
     }
 
     // Molten slag safety respawn for player
