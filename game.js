@@ -255,6 +255,8 @@
     timerValue: document.getElementById('timer-value'),
     pressureFill: document.getElementById('pressure-fill'),
     pressureReadout: document.getElementById('pressure-readout'),
+    tempFill: document.getElementById('temp-fill'),
+    tempReadout: document.getElementById('temp-readout'),
     levelSelect: document.getElementById('level-select'),
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
@@ -888,6 +890,7 @@
     pipePulses: [],
     vitricBellows: null,
     forgeAirflow: 0.2,
+    hearths: [],
     particles: [],
     shockwaves: [],
     debris: [],
@@ -1075,6 +1078,50 @@
       h: 46,
       glow: 0,
     };
+
+    // Create connected Forge Hearths (main Crucible hearth + secondary quarry braziers)
+    state.hearths = [
+      {
+        x: def.crucible.x,
+        y: def.crucible.y + 30,
+        w: 76,
+        temp: 520,
+        airFactor: 1.0,
+        coolRate: 0.068,
+        isMain: true,
+        flickerPhase: 0,
+      },
+    ];
+    // Add secondary vent-side forge hearths for levels with magma updraft vents
+    def.vents.forEach((v, i) => {
+      state.hearths.push({
+        x: v.x,
+        y: LAVA_Y - 12,
+        w: Math.min(82, v.w * 0.68),
+        temp: 640,
+        airFactor: 0.85,
+        coolRate: 0.055,
+        isMain: false,
+        flickerPhase: i * 1.9 + 0.7,
+      });
+    });
+    // Also place a hearth brazier on the starting ledge if clear of the player/core
+    if (state.airBladders.length > 0) {
+      const b0 = state.airBladders[0];
+      const hx = clamp(b0.x - 42, 54, WORLD_W - 80);
+      if (Math.abs(hx - def.crucible.x) > 180) {
+        state.hearths.push({
+          x: hx,
+          y: b0.y + 18,
+          w: 44,
+          temp: 460,
+          airFactor: 0.72,
+          coolRate: 0.075,
+          isMain: false,
+          flickerPhase: 2.6,
+        });
+      }
+    }
 
     // UI sync
     ui.levelSelect.value = String(safeIdx);
@@ -2802,6 +2849,7 @@
 
     stepAirBladders(dt);
     stepBellowsSystem(dt);
+    stepForgeHearths(dt);
 
     if (state.mode === 'playing') {
       stepPlayer(dt);
@@ -3919,6 +3967,160 @@
     }
   }
 
+  // ── Forge Hearth Temperature Simulation ────────────────────────────────
+  const T_AMBIENT = 380;    // Resting simmering coal temperature (°C)
+  const T_MAX = 1350;       // Peak vitric glass-melting forge temperature (°C)
+
+  function getMainHearth() {
+    return state.hearths.find((h) => h.isMain) || state.hearths[0] || null;
+  }
+
+  function tempToHex(temp) {
+    const n = clamp((temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
+    if (n < 0.32) return '#c93818';      // dull cherry ember
+    if (n < 0.62) return '#ff7b24';      // forging orange
+    if (n < 0.84) return '#ffd468';      // incandescent gold
+    return '#8cfff0';                    // white-hot vitric cyan
+  }
+
+  function stepForgeHearths(dt) {
+    const airflowLs = state.vitricBellows ? state.vitricBellows.airflowLs : 18;
+    const oxygenDrive = Math.max(0, airflowLs - 12);
+
+    for (const h of state.hearths) {
+      // Temperature increases with incoming airflow & cools over time via Newton's cooling
+      const heating = h.airFactor * 2.95 * oxygenDrive;
+      const cooling = h.coolRate * (h.temp - T_AMBIENT);
+      h.temp = clamp(h.temp + (heating - cooling) * dt, T_AMBIENT, T_MAX);
+      h.flickerPhase += dt * (4.5 + ((h.temp - T_AMBIENT) / (T_MAX - T_AMBIENT)) * 8.5);
+
+      const heatNorm = clamp((h.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
+
+      // Rising ember sparks proportional to hearth temperature
+      if (Math.random() < 0.12 + heatNorm * 0.62) {
+        spawnParticles(h.x + rand(-h.w * 0.36, h.w * 0.36), h.y - 6, 1, {
+          speedMin: 40 + heatNorm * 95,
+          speedMax: 100 + heatNorm * 150,
+          angleMin: -Math.PI * 0.68, angleMax: -Math.PI * 0.32,
+          colors: heatNorm > 0.78
+            ? ['#ffffff', '#78ffe8', '#ffe492']
+            : heatNorm > 0.45
+              ? ['#ffd068', '#ff8c2b', '#ff5418']
+              : ['#ff7a2e', '#a82a12'],
+          sizeMin: 1.6, sizeMax: 3.4 + heatNorm * 1.4,
+          lifeMin: 0.25, lifeMax: 0.62,
+          gravity: -95 - heatNorm * 80,
+        });
+      }
+
+      // Warm any Ember Core passing near a stoked hearth
+      for (const c of state.circles) {
+        if (!c.alive || c.type !== 'orb') continue;
+        if (dist(c.x, c.y, h.x, h.y) < 110) {
+          c.heat = Math.min(1.5, c.heat + heatNorm * dt * 0.9);
+        }
+      }
+    }
+
+    // Keep Crucible ambient glow linked to its main hearth temperature
+    const main = getMainHearth();
+    if (main && state.crucible) {
+      const heatNorm = clamp((main.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
+      state.crucible.glow = Math.max(state.crucible.glow, 0.2 + heatNorm * 0.65);
+    }
+  }
+
+  function drawForgeHearths() {
+    for (const h of state.hearths) {
+      const heatNorm = clamp((h.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
+      const col = tempToHex(h.temp);
+      const flicker = 0.88 + 0.12 * Math.sin(h.flickerPhase);
+
+      ctx.save();
+      ctx.translate(h.x, h.y);
+
+      // Radiant heat aura scaling with real °C temperature
+      const glowR = (h.isMain ? 76 : 52) + heatNorm * 62;
+      const hg = ctx.createRadialGradient(0, -10, 4, 0, -10, glowR);
+      hg.addColorStop(0, heatNorm > 0.78
+        ? `rgba(140, 255, 240, ${0.28 + heatNorm * 0.28})`
+        : `rgba(255, 132, 36, ${0.18 + heatNorm * 0.32})`);
+      hg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(0, -10, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Secondary quarry brazier stone bed & animated flame tongues
+      if (!h.isMain) {
+        ctx.fillStyle = '#1b151e';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-h.w * 0.52, -4);
+        ctx.lineTo(-h.w * 0.38, 10);
+        ctx.lineTo(h.w * 0.38, 10);
+        ctx.lineTo(h.w * 0.52, -4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Multi-tongue reactive flames
+        const flameH = (12 + heatNorm * 34) * flicker;
+        for (let i = -1; i <= 1; i++) {
+          const fx = i * (h.w * 0.2);
+          const fh = flameH * (i === 0 ? 1.15 : 0.78);
+          const fg = ctx.createLinearGradient(fx, -4, fx, -4 - fh);
+          fg.addColorStop(0, '#fff4cf');
+          fg.addColorStop(0.45, col);
+          fg.addColorStop(1, 'rgba(255, 80, 20, 0)');
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.moveTo(fx - 8, -2);
+          ctx.quadraticCurveTo(fx + Math.sin(h.flickerPhase + i) * 5, -fh * 0.6, fx, -4 - fh);
+          ctx.quadraticCurveTo(fx - Math.sin(h.flickerPhase + i) * 4, -fh * 0.6, fx + 8, -2);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else {
+        // Under-bed glowing coal hearth beneath the Crucible
+        ctx.fillStyle = '#1a1114';
+        ctx.beginPath();
+        ctx.roundRect(-h.w * 0.5, -2, h.w, 12, 4);
+        ctx.fill();
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.55 + heatNorm * 0.4;
+        ctx.beginPath();
+        ctx.roundRect(-h.w * 0.42, 0, h.w * 0.84, 6, 3);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Diegetic thermometer bar + crisp °C readout beneath the hearth
+      const barW = Math.max(46, h.w * 0.76);
+      const barY = h.isMain ? 16 : 16;
+      ctx.fillStyle = 'rgba(8, 11, 16, 0.84)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-barW * 0.5, barY, barW, 5, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(-barW * 0.5 + 1, barY + 1, Math.max(2, (barW - 2) * heatNorm), 3, 2);
+      ctx.fill();
+
+      ctx.fillStyle = heatNorm > 0.75 ? '#c2fff5' : '#ffe6bc';
+      ctx.font = 'bold 9.5px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${Math.round(h.temp)}°C`, 0, barY + 16);
+
+      ctx.restore();
+    }
+  }
+
   function drawCrucible() {
     if (!state.crucible) return;
     const cr = state.crucible;
@@ -4444,6 +4646,7 @@
     drawQuarryRocksAndStalactites();
     drawBellowsPipes();
     drawVents();
+    drawForgeHearths();
     drawCrucible();
     drawVitricBellows();
     drawPlates();
@@ -4782,6 +4985,15 @@
           const ls = Math.round(state.vitricBellows.airflowLs);
           ui.pressureReadout.textContent = `${kpa} kPa · ${ls} L/s`;
         }
+      }
+
+      // Sync live Forge Hearth temperature (°C) into top HUD thermometer pill
+      const mainH = getMainHearth();
+      if (mainH && ui.tempFill && ui.tempReadout) {
+        const tNorm = clamp((mainH.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0.04, 1);
+        ui.tempFill.style.width = `${Math.round(tNorm * 100)}%`;
+        ui.tempFill.classList.toggle('is-whitehot', mainH.temp >= 1020);
+        ui.tempReadout.textContent = `${Math.round(mainH.temp)}°C`;
       }
 
       accum += rawDt;
