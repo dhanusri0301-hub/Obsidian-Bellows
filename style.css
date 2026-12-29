@@ -291,6 +291,20 @@ body {
   border: 1px solid rgba(255, 138, 76, 0.6);
 }
 
+.hearths-pill {
+  border-color: rgba(120, 224, 210, 0.22);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.hearths-pill.is-all-lit {
+  border-color: rgba(76, 242, 214, 0.78);
+  box-shadow: 0 0 14px rgba(76, 242, 214, 0.34);
+}
+
+.hearths-pill.is-all-lit .metric-value {
+  color: #8cfff0;
+}
+
 .hud-actions {
   display: flex;
   align-items: center;

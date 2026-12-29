@@ -259,6 +259,8 @@
     tempFill: document.getElementById('temp-fill'),
     tempReadout: document.getElementById('temp-readout'),
     tempState: document.getElementById('temp-state'),
+    hearthsPill: document.getElementById('hearths-pill'),
+    hearthsReadout: document.getElementById('hearths-readout'),
     levelSelect: document.getElementById('level-select'),
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
@@ -1081,15 +1083,17 @@
       glow: 0,
     };
 
-    // Create connected Forge Hearths (main Crucible hearth + secondary quarry braziers)
+    // Create connected Forge Hearths linked through the Vitric Edge Bellows assembly
     state.hearths = [
       {
         x: def.crucible.x,
         y: def.crucible.y + 30,
         w: 76,
         temp: 520,
+        targetTemp: 760,
+        met: false,
         airFactor: 1.0,
-        coolRate: 0.068,
+        coolRate: 0.064,
         isMain: true,
         flickerPhase: 0,
       },
@@ -1101,7 +1105,9 @@
         y: LAVA_Y - 12,
         w: Math.min(82, v.w * 0.68),
         temp: 640,
-        airFactor: 0.85,
+        targetTemp: 720,
+        met: false,
+        airFactor: 0.88,
         coolRate: 0.055,
         isMain: false,
         flickerPhase: i * 1.9 + 0.7,
@@ -1117,13 +1123,17 @@
           y: b0.y + 18,
           w: 44,
           temp: 460,
-          airFactor: 0.72,
-          coolRate: 0.075,
+          targetTemp: 700,
+          met: false,
+          airFactor: 0.82,
+          coolRate: 0.068,
           isMain: false,
           flickerPhase: 2.6,
         });
       }
     }
+    state.linkedHearthsMet = 0;
+    state.allHearthsLinked = false;
 
     // UI sync
     ui.levelSelect.value = String(safeIdx);
@@ -3991,13 +4001,21 @@
   function stepForgeHearths(dt) {
     const airflowLs = state.vitricBellows ? state.vitricBellows.airflowLs : 18;
     const oxygenDrive = Math.max(0, airflowLs - 12);
+    const avgTemp = state.hearths.length > 0
+      ? state.hearths.reduce((sum, h) => sum + h.temp, 0) / state.hearths.length
+      : T_AMBIENT;
+    let metCount = 0;
 
     for (const h of state.hearths) {
       // Temperature increases with incoming airflow & cools over time via Newton's cooling
       const heating = h.airFactor * 2.95 * oxygenDrive;
       const cooling = h.coolRate * (h.temp - T_AMBIENT);
-      h.temp = clamp(h.temp + (heating - cooling) * dt, T_AMBIENT, T_MAX);
+      // Slight thermal equalization across linked bellows manifold
+      const manifoldShare = (avgTemp - h.temp) * 0.028;
+      h.temp = clamp(h.temp + (heating - cooling + manifoldShare) * dt, T_AMBIENT, T_MAX);
       h.flickerPhase += dt * (4.5 + ((h.temp - T_AMBIENT) / (T_MAX - T_AMBIENT)) * 8.5);
+      h.met = h.temp >= (h.targetTemp || 720);
+      if (h.met) metCount += 1;
 
       const heatNorm = clamp((h.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
 
@@ -4027,6 +4045,15 @@
       }
     }
 
+    // Track whether all linked hearths meet their required temperature
+    state.linkedHearthsMet = metCount;
+    const allMet = state.hearths.length > 0 && metCount === state.hearths.length;
+    if (allMet && !state.allHearthsLinked && state.vitricBellows) {
+      spawnFloatText(state.vitricBellows.x - 10, state.vitricBellows.y - 74, 'ALL HEARTHS LINKED!', '#8cfff0');
+      audio.playChime(1.2);
+    }
+    state.allHearthsLinked = allMet;
+
     // Keep Crucible ambient glow linked to its main hearth temperature
     const main = getMainHearth();
     if (main && state.crucible) {
@@ -4035,7 +4062,46 @@
     }
   }
 
+  function drawHearthLinks() {
+    const vb = state.vitricBellows;
+    if (!vb || state.hearths.length < 2) return;
+    ctx.save();
+    for (const h of state.hearths) {
+      if (h.isMain) continue;
+      const x0 = vb.x - 14;
+      const y0 = vb.y + 8;
+      const x2 = h.x;
+      const y2 = h.y + 6;
+      const cx = (x0 + x2) * 0.5;
+      const cy = clamp(Math.max(y0, y2) + 46, 90, LAVA_Y - 10);
+
+      // Dark iron manifold jacket
+      ctx.strokeStyle = 'rgba(20, 18, 24, 0.9)';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+
+      // Inner thermal link glow (cyan when target met, amber when warming, blue when cold)
+      const zone = getTempZone(h.temp);
+      ctx.strokeStyle = h.met ? '#4cf2d6' : zone.color;
+      ctx.globalAlpha = h.met ? 0.85 : 0.48;
+      ctx.lineWidth = h.met ? 3.2 : 2.2;
+      ctx.setLineDash([7, 10]);
+      ctx.lineDashOffset = -state.time * (h.met ? 58 : 26);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  }
+
   function drawForgeHearths() {
+    drawHearthLinks();
     for (const h of state.hearths) {
       const heatNorm = clamp((h.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
       const col = tempToHex(h.temp);
@@ -4123,10 +4189,20 @@
       ctx.fillRect(-barW * 0.5 + barW * 0.333, barY, 1, 6);
       ctx.fillRect(-barW * 0.5 + barW * 0.666, barY, 1, 6);
 
-      ctx.fillStyle = zone.text;
+      // Required target temperature marker tick
+      const targetNorm = clamp(((h.targetTemp || 720) - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
+      const tx = -barW * 0.5 + barW * targetNorm;
+      ctx.fillStyle = h.met ? '#8cfff0' : '#ffffff';
+      ctx.fillRect(tx - 1, barY - 2, 2, 10);
+
+      ctx.fillStyle = h.met ? '#8cfff0' : zone.text;
       ctx.font = 'bold 9px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(h.temp)}°C · ${zone.label}`, 0, barY + 16);
+      ctx.fillText(
+        h.met ? `${Math.round(h.temp)}°C · OK ✓` : `${Math.round(h.temp)}°/${h.targetTemp || 720}°C`,
+        0,
+        barY + 16
+      );
 
       ctx.restore();
     }
@@ -5017,6 +5093,14 @@
           ui.tempState.textContent = zone.label;
           ui.tempState.classList.remove('state-cold', 'state-warm', 'state-hot');
           ui.tempState.classList.add(`state-${zone.key}`);
+        }
+      }
+
+      // Sync linked hearths count indicator
+      if (ui.hearthsReadout && state.hearths.length > 0) {
+        ui.hearthsReadout.textContent = `${state.linkedHearthsMet || 0}/${state.hearths.length}`;
+        if (ui.hearthsPill) {
+          ui.hearthsPill.classList.toggle('is-all-lit', Boolean(state.allHearthsLinked));
         }
       }
 
