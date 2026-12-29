@@ -58,6 +58,7 @@
 
       <div class="hud-actions">
         <select id="level-select" class="hud-select" aria-label="Select level"></select>
+        <button id="btn-tutorial" class="hud-btn" title="Toggle tutorial guide (T)" type="button" aria-pressed="true">? Guide</button>
         <button id="btn-restart" class="hud-btn" title="Restart level (R)" type="button">↻ Reset</button>
         <button id="btn-audio" class="hud-btn" title="Toggle sound (M)" type="button" aria-pressed="true">🔊</button>
         <button id="btn-fullscreen" class="hud-btn" title="Toggle fullscreen (F)" type="button" aria-pressed="false">⛶</button>
@@ -76,6 +77,32 @@
       <button class="spawn-btn" data-spawn="bladder" type="button">◎ Air Bladder</button>
       <button id="btn-clear-sandbox" class="spawn-btn danger" type="button">Clear Extra</button>
     </div>
+
+    <!-- On-Screen Tutorial Guide Panel -->
+    <aside id="tutorial-panel" class="tutorial-panel hidden" aria-label="Game tutorial instructions">
+      <div class="tutorial-header">
+        <span class="tutorial-title">Forge Guide</span>
+        <button id="btn-close-tutorial" class="tutorial-close" type="button" title="Hide guide (T)">✕</button>
+      </div>
+      <ol class="tutorial-list">
+        <li>
+          <strong>Movement</strong>
+          <span>Use <kbd>WASD</kbd> or <kbd>Arrow Keys</kbd> to run, jump, and tip see-saws.</span>
+        </li>
+        <li>
+          <strong>Bladder Compression</strong>
+          <span>Press <kbd>E</kbd> near an Air Bladder or <kbd>Click</kbd> it directly to fire an air pulse through the glass conduit.</span>
+        </li>
+        <li>
+          <strong>Bellows Operations</strong>
+          <span>Hold <kbd>Click</kbd> for a pulse blast, <kbd>Drag</kbd> to aim a wind cone, or <kbd>Right Click</kbd>/<kbd>Shift</kbd> to inhale objects.</span>
+        </li>
+        <li>
+          <strong>Temperature Maintenance</strong>
+          <span>Pump bladders to raise hearths from <b>Cold</b> → <b>Warm</b> → <b>Hot</b> and keep all linked hearths above their target tick.</span>
+        </li>
+      </ol>
+    </aside>
 
     <!-- Slim Bottom Control Strip -->
     <footer id="hint-banner" class="hint-banner is-title-hidden">

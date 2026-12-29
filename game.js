@@ -261,6 +261,9 @@
     tempState: document.getElementById('temp-state'),
     hearthsPill: document.getElementById('hearths-pill'),
     hearthsReadout: document.getElementById('hearths-readout'),
+    btnTutorial: document.getElementById('btn-tutorial'),
+    tutorialPanel: document.getElementById('tutorial-panel'),
+    btnCloseTutorial: document.getElementById('btn-close-tutorial'),
     levelSelect: document.getElementById('level-select'),
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
@@ -1171,6 +1174,11 @@
       ui.overlayPause.classList.add('hidden');
       ui.hudBar.classList.remove('is-title-hidden');
       ui.hintBanner.classList.remove('is-title-hidden');
+      if (ui.tutorialPanel) {
+        const showGuide = safeIdx === 0;
+        ui.tutorialPanel.classList.toggle('hidden', !showGuide);
+        ui.btnTutorial?.setAttribute('aria-pressed', String(showGuide));
+      }
     }
   }
 
@@ -4957,6 +4965,8 @@
       loadLevel(state.levelIdx);
     } else if (lower === 'm') {
       toggleAudio();
+    } else if (lower === 't') {
+      toggleTutorial();
     } else if (lower === 'f') {
       toggleFullscreen();
     } else if (lower === 'p' || e.key === 'Escape') {
@@ -5059,6 +5069,18 @@
     audio.unlock();
     loadLevel(state.levelIdx);
   });
+
+  function toggleTutorial(forceState) {
+    if (!ui.tutorialPanel) return;
+    const willShow = typeof forceState === 'boolean'
+      ? forceState
+      : ui.tutorialPanel.classList.contains('hidden');
+    ui.tutorialPanel.classList.toggle('hidden', !willShow);
+    ui.btnTutorial?.setAttribute('aria-pressed', String(willShow));
+  }
+
+  ui.btnTutorial?.addEventListener('click', () => toggleTutorial());
+  ui.btnCloseTutorial?.addEventListener('click', () => toggleTutorial(false));
 
   ui.btnAudio.addEventListener('click', toggleAudio);
   ui.btnFullscreen?.addEventListener('click', toggleFullscreen);
