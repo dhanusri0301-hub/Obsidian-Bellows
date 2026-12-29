@@ -610,21 +610,21 @@
   const LEVELS = [
     {
       name: 'First Spark',
-      par: 3,
-      tip: 'Click left of the Ember Core to puff it right, or drag to aim a directed blast!',
+      par: 4,
+      tip: 'Press E or click the 2 Air Bladders to heat both linked Hearths, then guide the Ember Core to the Crucible!',
       sandbox: false,
-      core: { x: 170, y: 444 },
+      core: { x: 185, y: 444 },
       crucible: { x: 995, y: 426 },
       platforms: [
-        { x: 170, y: 500, w: 290, h: 48, angle: 0, kind: 'basalt' },
-        { x: 475, y: 468, w: 175, h: 26, angle: -0.22, kind: 'iron' },
+        { x: 175, y: 500, w: 300, h: 48, angle: 0, kind: 'basalt' },
+        { x: 495, y: 468, w: 220, h: 28, angle: -0.14, kind: 'iron' },
         { x: 980, y: 480, w: 320, h: 48, angle: 0, kind: 'basalt' },
         { x: 1148, y: 360, w: 28, h: 220, angle: 0, kind: 'basalt' },
-        { x: 284, y: 446, w: 28, h: 58, angle: 0.08, kind: 'glass', hp: 1, maxHp: 1 },
+        { x: 298, y: 446, w: 26, h: 54, angle: 0.08, kind: 'glass', hp: 1, maxHp: 1 },
       ],
       bumpers: [
-        { x: 645, y: 265, r: 28, pitch: 1.0 },
-        { x: 830, y: 225, r: 22, pitch: 1.25 },
+        { x: 675, y: 270, r: 28, pitch: 1.0 },
+        { x: 855, y: 235, r: 22, pitch: 1.25 },
       ],
       crates: [
         { x: 890, y: 432, w: 40, h: 40, angle: 0 },
@@ -635,7 +635,18 @@
       vents: [],
       plates: [],
       bladders: [
-        { x: 126, y: 458, angle: -0.20, range: 360, force: 980 },
+        { x: 128, y: 458, angle: -0.18, range: 360, force: 980 },
+        { x: 468, y: 440, angle: -0.22, range: 380, force: 980 },
+      ],
+      hearths: [
+        { x: 995, y: 456, w: 76, temp: 520, targetTemp: 740, airFactor: 1.0, coolRate: 0.06, isMain: true, flickerPhase: 0 },
+        { x: 84, y: 472, w: 50, temp: 490, targetTemp: 700, airFactor: 0.92, coolRate: 0.058, isMain: false, flickerPhase: 1.6 },
+      ],
+      hints: [
+        { x: 185, y: 360, text: '1. WASD / Arrows to move' },
+        { x: 145, y: 392, text: '2. Press E or Click Air Bladders' },
+        { x: 500, y: 385, text: '3. Pump 2nd Bladder to stoke both Hearths' },
+        { x: 995, y: 325, text: '4. Deliver Ember Core → Crucible' },
       ],
     },
     {
@@ -1084,52 +1095,56 @@
     };
 
     // Create connected Forge Hearths linked through the Vitric Edge Bellows assembly
-    state.hearths = [
-      {
-        x: def.crucible.x,
-        y: def.crucible.y + 30,
-        w: 76,
-        temp: 520,
-        targetTemp: 760,
-        met: false,
-        airFactor: 1.0,
-        coolRate: 0.064,
-        isMain: true,
-        flickerPhase: 0,
-      },
-    ];
-    // Add secondary vent-side forge hearths for levels with magma updraft vents
-    def.vents.forEach((v, i) => {
-      state.hearths.push({
-        x: v.x,
-        y: LAVA_Y - 12,
-        w: Math.min(82, v.w * 0.68),
-        temp: 640,
-        targetTemp: 720,
-        met: false,
-        airFactor: 0.88,
-        coolRate: 0.055,
-        isMain: false,
-        flickerPhase: i * 1.9 + 0.7,
-      });
-    });
-    // Also place a hearth brazier on the starting ledge if clear of the player/core
-    if (state.airBladders.length > 0) {
-      const b0 = state.airBladders[0];
-      const hx = clamp(b0.x - 42, 54, WORLD_W - 80);
-      if (Math.abs(hx - def.crucible.x) > 180) {
-        state.hearths.push({
-          x: hx,
-          y: b0.y + 18,
-          w: 44,
-          temp: 460,
-          targetTemp: 700,
+    if (Array.isArray(def.hearths) && def.hearths.length > 0) {
+      state.hearths = def.hearths.map((h) => ({ ...h, met: false }));
+    } else {
+      state.hearths = [
+        {
+          x: def.crucible.x,
+          y: def.crucible.y + 30,
+          w: 76,
+          temp: 520,
+          targetTemp: 760,
           met: false,
-          airFactor: 0.82,
-          coolRate: 0.068,
+          airFactor: 1.0,
+          coolRate: 0.064,
+          isMain: true,
+          flickerPhase: 0,
+        },
+      ];
+      // Add secondary vent-side forge hearths for levels with magma updraft vents
+      def.vents.forEach((v, i) => {
+        state.hearths.push({
+          x: v.x,
+          y: LAVA_Y - 12,
+          w: Math.min(82, v.w * 0.68),
+          temp: 640,
+          targetTemp: 720,
+          met: false,
+          airFactor: 0.88,
+          coolRate: 0.055,
           isMain: false,
-          flickerPhase: 2.6,
+          flickerPhase: i * 1.9 + 0.7,
         });
+      });
+      // Also place a hearth brazier on the starting ledge if clear of the player/core
+      if (state.airBladders.length > 0) {
+        const b0 = state.airBladders[0];
+        const hx = clamp(b0.x - 42, 54, WORLD_W - 80);
+        if (Math.abs(hx - def.crucible.x) > 180) {
+          state.hearths.push({
+            x: hx,
+            y: b0.y + 18,
+            w: 44,
+            temp: 460,
+            targetTemp: 700,
+            met: false,
+            airFactor: 0.82,
+            coolRate: 0.068,
+            isMain: false,
+            flickerPhase: 2.6,
+          });
+        }
       }
     }
     state.linkedHearthsMet = 0;
@@ -4714,6 +4729,36 @@
     }
   }
 
+  function drawLevelHints() {
+    if (state.mode !== 'playing') return;
+    const hints = LEVELS[state.levelIdx]?.hints;
+    if (!hints || hints.length === 0) return;
+
+    ctx.save();
+    ctx.font = '600 11.5px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < hints.length; i++) {
+      const h = hints[i];
+      const bob = Math.sin(state.time * 2.4 + i * 1.1) * 2.5;
+      const tw = ctx.measureText(h.text).width;
+      const pw = tw + 18;
+      const py = h.y + bob;
+
+      ctx.fillStyle = 'rgba(10, 16, 24, 0.78)';
+      ctx.strokeStyle = 'rgba(92, 242, 218, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(h.x - pw * 0.5, py - 12, pw, 24, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#e0fff9';
+      ctx.fillText(h.text, h.x, py);
+    }
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     // Draw full-screen volcanic glass quarry across entire viewport
@@ -4747,6 +4792,7 @@
     drawPlayer();
     drawLava();
     drawParticlesAndFX();
+    drawLevelHints();
     drawBellowsCursor();
 
     ctx.restore();
