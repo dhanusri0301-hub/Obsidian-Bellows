@@ -262,6 +262,7 @@
     tempState: document.getElementById('temp-state'),
     hearthsPill: document.getElementById('hearths-pill'),
     hearthsReadout: document.getElementById('hearths-readout'),
+    objectiveFill: document.getElementById('objective-fill'),
     btnTutorial: document.getElementById('btn-tutorial'),
     tutorialPanel: document.getElementById('tutorial-panel'),
     btnCloseTutorial: document.getElementById('btn-close-tutorial'),
@@ -5405,9 +5406,14 @@
         }
       }
 
-      // Sync linked hearths count indicator
+      // Sync linked hearths count & objective progress bar
       if (ui.hearthsReadout && state.hearths.length > 0) {
-        ui.hearthsReadout.textContent = `${state.linkedHearthsMet || 0}/${state.hearths.length}`;
+        const met = state.linkedHearthsMet || 0;
+        const total = state.hearths.length;
+        ui.hearthsReadout.textContent = `${met}/${total}`;
+        if (ui.objectiveFill) {
+          ui.objectiveFill.style.width = `${Math.round((met / total) * 100)}%`;
+        }
         if (ui.hearthsPill) {
           ui.hearthsPill.classList.toggle('is-all-lit', Boolean(state.allHearthsLinked));
         }
