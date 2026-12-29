@@ -198,21 +198,97 @@ body {
 
 .temp-pill {
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.temp-pill.state-cold {
+  border-color: rgba(102, 178, 255, 0.35);
+}
+
+.temp-pill.state-warm {
+  border-color: rgba(255, 168, 64, 0.45);
+}
+
+.temp-pill.state-hot {
+  border-color: rgba(255, 92, 56, 0.72);
+  box-shadow: 0 0 14px rgba(255, 108, 42, 0.28);
+}
+
+.temp-track {
+  position: relative;
+}
+
+.temp-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(10, 14, 20, 0.7);
+  pointer-events: none;
+}
+
+.temp-tick-1 {
+  left: 33.3%;
+}
+
+.temp-tick-2 {
+  left: 66.6%;
 }
 
 .temp-fill {
   height: 100%;
-  width: 24%;
+  width: 18%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #b82912, #ff731a, #ffd670);
-  box-shadow: 0 0 12px rgba(255, 118, 36, 0.8);
-  transition: width 90ms linear, background 180ms ease;
+  transition: width 90ms linear, background 220ms ease, box-shadow 220ms ease;
+}
+
+.temp-fill.state-cold {
+  background: linear-gradient(90deg, #2b6cb0, #63b3ed, #a6e3ff);
+  box-shadow: 0 0 10px rgba(99, 179, 237, 0.65);
+}
+
+.temp-fill.state-warm {
+  background: linear-gradient(90deg, #d97706, #f59e0b, #ffd670);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.78);
+}
+
+.temp-fill.state-hot {
+  background: linear-gradient(90deg, #dc2626, #ff6a1f, #fff4bd);
+  box-shadow: 0 0 16px rgba(255, 102, 36, 0.95);
 }
 
 .temp-fill.is-whitehot {
-  background: linear-gradient(90deg, #ff9930, #fff4bd, #5cf5db);
+  background: linear-gradient(90deg, #ff7b24, #fff4bd, #5cf5db);
   box-shadow: 0 0 18px rgba(108, 255, 232, 0.95);
+}
+
+.temp-state {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  transition: color 220ms ease, background 220ms ease, border-color 220ms ease;
+}
+
+.temp-state.state-cold {
+  color: #a6e3ff;
+  background: rgba(59, 130, 246, 0.2);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+}
+
+.temp-state.state-warm {
+  color: #ffd670;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(252, 211, 77, 0.4);
+}
+
+.temp-state.state-hot {
+  color: #fff3cf;
+  background: rgba(239, 68, 68, 0.28);
+  border: 1px solid rgba(255, 138, 76, 0.6);
 }
 
 .hud-actions {

@@ -255,8 +255,10 @@
     timerValue: document.getElementById('timer-value'),
     pressureFill: document.getElementById('pressure-fill'),
     pressureReadout: document.getElementById('pressure-readout'),
+    tempPill: document.getElementById('temp-pill'),
     tempFill: document.getElementById('temp-fill'),
     tempReadout: document.getElementById('temp-readout'),
+    tempState: document.getElementById('temp-state'),
     levelSelect: document.getElementById('level-select'),
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
@@ -3975,12 +3977,15 @@
     return state.hearths.find((h) => h.isMain) || state.hearths[0] || null;
   }
 
-  function tempToHex(temp) {
+  function getTempZone(temp) {
     const n = clamp((temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0, 1);
-    if (n < 0.32) return '#c93818';      // dull cherry ember
-    if (n < 0.62) return '#ff7b24';      // forging orange
-    if (n < 0.84) return '#ffd468';      // incandescent gold
-    return '#8cfff0';                    // white-hot vitric cyan
+    if (n < 0.34) return { key: 'cold', label: 'COLD', color: '#63b3ed', text: '#a6e3ff' };
+    if (n < 0.67) return { key: 'warm', label: 'WARM', color: '#ff9b2e', text: '#ffd670' };
+    return { key: 'hot', label: 'HOT', color: n > 0.86 ? '#8cfff0' : '#ff5524', text: n > 0.86 ? '#c2fff5' : '#ffe6bc' };
+  }
+
+  function tempToHex(temp) {
+    return getTempZone(temp).color;
   }
 
   function stepForgeHearths(dt) {
@@ -4096,26 +4101,32 @@
         ctx.globalAlpha = 1;
       }
 
-      // Diegetic thermometer bar + crisp °C readout beneath the hearth
-      const barW = Math.max(46, h.w * 0.76);
-      const barY = h.isMain ? 16 : 16;
-      ctx.fillStyle = 'rgba(8, 11, 16, 0.84)';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 1;
+      // Diegetic thermometer bar with COLD / WARM / HOT zone ticks + readout
+      const zone = getTempZone(h.temp);
+      const barW = Math.max(54, h.w * 0.82);
+      const barY = 16;
+      ctx.fillStyle = 'rgba(8, 11, 16, 0.86)';
+      ctx.strokeStyle = zone.color;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(-barW * 0.5, barY, barW, 5, 3);
+      ctx.roundRect(-barW * 0.5, barY, barW, 6, 3);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = col;
+      ctx.fillStyle = zone.color;
       ctx.beginPath();
-      ctx.roundRect(-barW * 0.5 + 1, barY + 1, Math.max(2, (barW - 2) * heatNorm), 3, 2);
+      ctx.roundRect(-barW * 0.5 + 1, barY + 1, Math.max(2, (barW - 2) * heatNorm), 4, 2);
       ctx.fill();
 
-      ctx.fillStyle = heatNorm > 0.75 ? '#c2fff5' : '#ffe6bc';
-      ctx.font = 'bold 9.5px ui-monospace, Menlo, monospace';
+      // Zone divider ticks at 33% (COLD/WARM) and 67% (WARM/HOT)
+      ctx.fillStyle = 'rgba(8, 11, 16, 0.8)';
+      ctx.fillRect(-barW * 0.5 + barW * 0.333, barY, 1, 6);
+      ctx.fillRect(-barW * 0.5 + barW * 0.666, barY, 1, 6);
+
+      ctx.fillStyle = zone.text;
+      ctx.font = 'bold 9px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`${Math.round(h.temp)}°C`, 0, barY + 16);
+      ctx.fillText(`${Math.round(h.temp)}°C · ${zone.label}`, 0, barY + 16);
 
       ctx.restore();
     }
@@ -4987,13 +4998,26 @@
         }
       }
 
-      // Sync live Forge Hearth temperature (°C) into top HUD thermometer pill
+      // Sync live Forge Hearth temperature (°C) and COLD / WARM / HOT indicators
       const mainH = getMainHearth();
       if (mainH && ui.tempFill && ui.tempReadout) {
         const tNorm = clamp((mainH.temp - T_AMBIENT) / (T_MAX - T_AMBIENT), 0.04, 1);
+        const zone = getTempZone(mainH.temp);
         ui.tempFill.style.width = `${Math.round(tNorm * 100)}%`;
-        ui.tempFill.classList.toggle('is-whitehot', mainH.temp >= 1020);
+        ui.tempFill.classList.remove('state-cold', 'state-warm', 'state-hot');
+        ui.tempFill.classList.add(`state-${zone.key}`);
+        ui.tempFill.classList.toggle('is-whitehot', mainH.temp >= 1120);
         ui.tempReadout.textContent = `${Math.round(mainH.temp)}°C`;
+
+        if (ui.tempPill) {
+          ui.tempPill.classList.remove('state-cold', 'state-warm', 'state-hot');
+          ui.tempPill.classList.add(`state-${zone.key}`);
+        }
+        if (ui.tempState) {
+          ui.tempState.textContent = zone.label;
+          ui.tempState.classList.remove('state-cold', 'state-warm', 'state-hot');
+          ui.tempState.classList.add(`state-${zone.key}`);
+        }
       }
 
       accum += rawDt;
