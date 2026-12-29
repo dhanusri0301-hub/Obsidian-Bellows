@@ -305,6 +305,23 @@ body {
   color: #8cfff0;
 }
 
+#timer-pill.is-warn {
+  border-color: rgba(255, 190, 64, 0.55);
+}
+
+#timer-pill.is-warn .metric-value {
+  color: #ffd670;
+}
+
+#timer-pill.is-danger {
+  border-color: rgba(255, 82, 82, 0.85);
+  box-shadow: 0 0 14px rgba(255, 72, 72, 0.35);
+}
+
+#timer-pill.is-danger .metric-value {
+  color: #ff8080;
+}
+
 .hud-actions {
   display: flex;
   align-items: center;

@@ -253,6 +253,7 @@
     blastCount: document.getElementById('blast-count'),
     parLabel: document.getElementById('par-label'),
     timerValue: document.getElementById('timer-value'),
+    timerPill: document.getElementById('timer-pill'),
     pressureFill: document.getElementById('pressure-fill'),
     pressureReadout: document.getElementById('pressure-readout'),
     tempPill: document.getElementById('temp-pill'),
@@ -890,6 +891,10 @@
     levelIdx: 0,
     blasts: 0,
     elapsed: 0,
+    timeLeft: 75,
+    timeLimit: 75,
+    fogDensity: 0.08,
+    fogBanks: [],
     time: 0,
     shake: 0,
     respawnTimer: 0,
@@ -1019,6 +1024,18 @@
     state.levelIdx = safeIdx;
     state.blasts = 0;
     state.elapsed = 0;
+    state.timeLimit = def.sandbox ? 0 : (safeIdx === 0 ? 75 : 90);
+    state.timeLeft = state.timeLimit;
+    state.fogDensity = def.sandbox ? 0.05 : 0.08;
+    state.fogBanks = Array.from({ length: 14 }, (_, i) => ({
+      x: rand(-200, WORLD_W + 200),
+      y: rand(60, LAVA_Y - 40),
+      rx: rand(170, 320),
+      ry: rand(55, 115),
+      speed: rand(14, 34) * (i % 2 === 0 ? 1 : -1),
+      alpha: rand(0.14, 0.28),
+      phase: rand(0, Math.PI * 2),
+    }));
     state.respawnTimer = 0;
     state.winHoldTimer = 0;
     state.charge.active = false;
@@ -4767,6 +4784,34 @@
     ctx.restore();
   }
 
+  function drawDriftingFog(dt) {
+    if (!state.fogBanks || state.fogBanks.length === 0) return;
+    const d = clamp(state.fogDensity || 0, 0, 0.82);
+
+    ctx.save();
+    // Subtle overall drifting haze that intensifies as countdown falls
+    ctx.fillStyle = `rgba(18, 28, 38, ${d * 0.34})`;
+    ctx.fillRect(-100, -100, WORLD_W + 200, WORLD_H + 200);
+
+    for (const fb of state.fogBanks) {
+      if (state.mode === 'playing') {
+        fb.x += fb.speed * dt;
+        if (fb.x > WORLD_W + fb.rx + 120) fb.x = -fb.rx - 100;
+        if (fb.x < -fb.rx - 120) fb.x = WORLD_W + fb.rx + 100;
+      }
+      const wy = fb.y + Math.sin(state.time * 0.55 + fb.phase) * 14;
+      const g = ctx.createRadialGradient(fb.x, wy, fb.ry * 0.12, fb.x, wy, fb.rx);
+      g.addColorStop(0, `rgba(154, 186, 198, ${fb.alpha * (0.28 + d * 1.15)})`);
+      g.addColorStop(0.55, `rgba(82, 108, 122, ${fb.alpha * (0.14 + d * 0.72)})`);
+      g.addColorStop(1, 'rgba(20, 32, 42, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(fb.x, wy, fb.rx, fb.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     // Draw full-screen volcanic glass quarry across entire viewport
@@ -4800,6 +4845,7 @@
     drawPlayer();
     drawLava();
     drawParticlesAndFX();
+    drawDriftingFog(FIXED_DT);
     drawLevelHints();
     drawBellowsCursor();
 
@@ -5119,7 +5165,31 @@
 
     if (state.mode === 'playing') {
       state.elapsed += rawDt;
-      ui.timerValue.textContent = `${state.elapsed.toFixed(1)}s`;
+
+      // Countdown timer & gradually thickening drifting fog
+      if (state.timeLimit > 0) {
+        state.timeLeft = Math.max(0, state.timeLeft - rawDt);
+        ui.timerValue.textContent = `${state.timeLeft.toFixed(1)}s`;
+        const progress = 1 - state.timeLeft / state.timeLimit;
+        state.fogDensity = lerp(state.fogDensity, clamp(0.08 + progress * 0.62, 0.08, 0.72), Math.min(1, rawDt * 0.6));
+
+        if (ui.timerPill) {
+          ui.timerPill.classList.toggle('is-warn', state.timeLeft <= 20 && state.timeLeft > 10);
+          ui.timerPill.classList.toggle('is-danger', state.timeLeft <= 10);
+        }
+
+        if (state.timeLeft <= 0) {
+          loadLevel(state.levelIdx);
+          spawnFloatText(WORLD_W * 0.5, 160, 'FOG CONSUMED — RESET!', '#ff8080');
+          requestAnimationFrame(tick);
+          return;
+        }
+      } else {
+        ui.timerValue.textContent = `${state.elapsed.toFixed(1)}s`;
+        if (ui.timerPill) {
+          ui.timerPill.classList.remove('is-warn', 'is-danger');
+        }
+      }
 
       if (state.charge.active) {
         state.charge.time = Math.min(MAX_CHARGE_TIME, state.charge.time + rawDt);
