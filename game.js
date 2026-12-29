@@ -895,6 +895,7 @@
     timeLimit: 75,
     fogDensity: 0.08,
     fogBanks: [],
+    cleavagePlanes: [],
     time: 0,
     shake: 0,
     respawnTimer: 0,
@@ -1169,6 +1170,32 @@
     }
     state.linkedHearthsMet = 0;
     state.allHearthsLinked = false;
+
+    // Periodic shattering glass cleavage planes (crack → shatter → temp shard obstacle)
+    state.cleavagePlanes = def.sandbox ? [] : [
+      {
+        x: clamp(def.core.x + 210, 260, WORLD_W - 280),
+        y: clamp(def.core.y - 40, 180, 440),
+        w: 22,
+        h: 120,
+        cycle: 9.0,
+        timer: 2.5,
+        phase: 'idle', // 'idle' | 'cracking' | 'shattered'
+        obstacleTimer: 0,
+        obstacleRef: null,
+      },
+      {
+        x: clamp(def.crucible.x - 190, 320, WORLD_W - 220),
+        y: clamp(def.crucible.y - 60, 160, 430),
+        w: 22,
+        h: 110,
+        cycle: 10.5,
+        timer: 6.2,
+        phase: 'idle',
+        obstacleTimer: 0,
+        obstacleRef: null,
+      },
+    ];
 
     // UI sync
     ui.levelSelect.value = String(safeIdx);
@@ -2902,6 +2929,7 @@
     stepAirBladders(dt);
     stepBellowsSystem(dt);
     stepForgeHearths(dt);
+    stepCleavagePlanes(dt);
 
     if (state.mode === 'playing') {
       stepPlayer(dt);
@@ -4038,6 +4066,127 @@
     return getTempZone(temp).color;
   }
 
+  // ── Periodic Shattering Glass Cleavage Planes ──────────────────────────
+  function stepCleavagePlanes(dt) {
+    if (!state.cleavagePlanes || state.cleavagePlanes.length === 0) return;
+
+    for (const cp of state.cleavagePlanes) {
+      if (cp.phase === 'idle') {
+        cp.timer -= dt;
+        if (cp.timer <= 0) {
+          cp.phase = 'cracking';
+          cp.timer = 2.2; // telegraph fracture warning
+          audio.playChime(1.65);
+        }
+      } else if (cp.phase === 'cracking') {
+        cp.timer -= dt;
+        if (Math.random() < 0.25) {
+          spawnParticles(cp.x + rand(-8, 8), cp.y + rand(-cp.h * 0.4, cp.h * 0.4), 1, {
+            speedMin: 20, speedMax: 80,
+            colors: ['#d6fff8', '#4cf2d6'],
+            sizeMin: 1.5, sizeMax: 3,
+            lifeMin: 0.18, lifeMax: 0.35,
+            gravity: 220,
+          });
+        }
+        if (cp.timer <= 0) {
+          // Shatter into a temporary glass obstacle & diamond shard burst!
+          cp.phase = 'shattered';
+          cp.obstacleTimer = 3.8;
+          audio.playBreak();
+          state.shake = Math.max(state.shake, 6);
+          spawnShockwave(cp.x, cp.y, 92, 'rgba(120, 255, 240, 0.9)', 4, 0.3);
+          spawnParticles(cp.x, cp.y, 24, {
+            speedMin: 90, speedMax: 320,
+            colors: ['#e2fffb', '#4cf2d6', '#1e7874', '#ffffff'],
+            sizeMin: 2, sizeMax: 5.5,
+            lifeMin: 0.35, lifeMax: 0.85,
+            gravity: 420,
+          });
+
+          const tempWall = {
+            x: cp.x,
+            y: cp.y + cp.h * 0.16,
+            w: 30,
+            h: cp.h * 0.62,
+            angle: (Math.random() - 0.5) * 0.18,
+            kind: 'glass',
+            hp: 1,
+            maxHp: 1,
+            alive: true,
+            flash: 1,
+            extra: true,
+          };
+          cp.obstacleRef = tempWall;
+          state.platforms.push(tempWall);
+          spawnFloatText(cp.x, cp.y - cp.h * 0.55, 'SHATTER!', '#9effef');
+        }
+      } else if (cp.phase === 'shattered') {
+        cp.obstacleTimer -= dt;
+        if (cp.obstacleTimer <= 0) {
+          if (cp.obstacleRef && cp.obstacleRef.alive) {
+            cp.obstacleRef.alive = false;
+            spawnParticles(cp.obstacleRef.x, cp.obstacleRef.y, 10, {
+              speedMin: 40, speedMax: 140,
+              colors: ['#9effef', '#4cf2d6'],
+              sizeMin: 2, sizeMax: 4,
+              lifeMin: 0.25, lifeMax: 0.55,
+              gravity: 160,
+            });
+          }
+          cp.obstacleRef = null;
+          cp.phase = 'idle';
+          cp.timer = cp.cycle;
+        }
+      }
+    }
+  }
+
+  function drawCleavagePlanes() {
+    if (!state.cleavagePlanes || state.cleavagePlanes.length === 0) return;
+    ctx.save();
+    for (const cp of state.cleavagePlanes) {
+      if (cp.phase === 'shattered') continue;
+      const isCracking = cp.phase === 'cracking';
+      const pulse = isCracking ? 0.65 + 0.35 * Math.sin(state.time * 26) : 0.28 + 0.1 * Math.sin(state.time * 3);
+
+      ctx.save();
+      ctx.translate(cp.x, cp.y);
+
+      const hw = cp.w * 0.5;
+      const hh = cp.h * 0.5;
+      ctx.fillStyle = isCracking ? `rgba(120, 255, 240, ${0.22 * pulse})` : 'rgba(76, 242, 214, 0.08)';
+      ctx.strokeStyle = isCracking ? `rgba(220, 255, 250, ${0.95 * pulse})` : `rgba(116, 248, 228, ${0.42 * pulse})`;
+      ctx.lineWidth = isCracking ? 2.4 : 1.4;
+      ctx.setLineDash(isCracking ? [4, 4] : [8, 8]);
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh, cp.w, cp.h, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Fracture lines growing brighter as shatter nears
+      ctx.strokeStyle = isCracking ? '#ffffff' : 'rgba(150, 255, 240, 0.4)';
+      ctx.lineWidth = isCracking ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.6, -hh * 0.7);
+      ctx.lineTo(hw * 0.5, -hh * 0.2);
+      ctx.lineTo(-hw * 0.4, hh * 0.25);
+      ctx.lineTo(hw * 0.6, hh * 0.75);
+      ctx.stroke();
+
+      if (isCracking) {
+        ctx.fillStyle = '#d8fff8';
+        ctx.font = 'bold 9.5px ui-monospace, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`CRACK ${cp.timer.toFixed(1)}s`, 0, -hh - 10);
+      }
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function stepForgeHearths(dt) {
     const airflowLs = state.vitricBellows ? state.vitricBellows.airflowLs : 18;
     const oxygenDrive = Math.max(0, airflowLs - 12);
@@ -4836,6 +4985,7 @@
     drawVitricBellows();
     drawPlates();
     drawPlatforms();
+    drawCleavagePlanes();
     drawAirBladders();
     drawLevers();
     drawPendulums();
