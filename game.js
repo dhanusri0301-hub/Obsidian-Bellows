@@ -685,8 +685,20 @@
       ],
       plates: [],
       bladders: [
-        { x: 244, y: 366, angle: -0.18, range: 320, force: 920 },
-        { x: 825, y: 626, angle: -1.57, range: 380, force: 1020 },
+        { x: 244, y: 366, angle: -0.18, range: 320, force: 940 },
+        { x: 560, y: 468, angle: -0.32, range: 350, force: 980 },
+        { x: 825, y: 626, angle: -1.57, range: 390, force: 1040 },
+      ],
+      hearths: [
+        { x: 1005, y: 372, w: 76, temp: 540, targetTemp: 760, airFactor: 1.0, coolRate: 0.062, isMain: true, flickerPhase: 0 },
+        { x: 825, y: 644, w: 58, temp: 580, targetTemp: 720, airFactor: 0.9, coolRate: 0.056, isMain: false, flickerPhase: 1.4 },
+        { x: 112, y: 378, w: 48, temp: 490, targetTemp: 700, airFactor: 0.86, coolRate: 0.064, isMain: false, flickerPhase: 2.8 },
+      ],
+      fogStart: 0.16,
+      cleavagePlanes: [
+        { x: 395, y: 318, w: 22, h: 120, cycle: 7.5, timer: 2.0 },
+        { x: 645, y: 310, w: 22, h: 115, cycle: 8.5, timer: 4.8 },
+        { x: 870, y: 295, w: 22, h: 110, cycle: 9.2, timer: 6.4 },
       ],
     },
     {
@@ -1027,7 +1039,7 @@
     state.elapsed = 0;
     state.timeLimit = def.sandbox ? 0 : (safeIdx === 0 ? 75 : 90);
     state.timeLeft = state.timeLimit;
-    state.fogDensity = def.sandbox ? 0.05 : 0.08;
+    state.fogDensity = def.fogStart ?? (def.sandbox ? 0.05 : 0.08);
     state.fogBanks = Array.from({ length: 14 }, (_, i) => ({
       x: rand(-200, WORLD_W + 200),
       y: rand(60, LAVA_Y - 40),
@@ -1172,30 +1184,39 @@
     state.allHearthsLinked = false;
 
     // Periodic shattering glass cleavage planes (crack → shatter → temp shard obstacle)
-    state.cleavagePlanes = def.sandbox ? [] : [
-      {
-        x: clamp(def.core.x + 210, 260, WORLD_W - 280),
-        y: clamp(def.core.y - 40, 180, 440),
-        w: 22,
-        h: 120,
-        cycle: 9.0,
-        timer: 2.5,
-        phase: 'idle', // 'idle' | 'cracking' | 'shattered'
-        obstacleTimer: 0,
-        obstacleRef: null,
-      },
-      {
-        x: clamp(def.crucible.x - 190, 320, WORLD_W - 220),
-        y: clamp(def.crucible.y - 60, 160, 430),
-        w: 22,
-        h: 110,
-        cycle: 10.5,
-        timer: 6.2,
+    if (Array.isArray(def.cleavagePlanes) && def.cleavagePlanes.length > 0) {
+      state.cleavagePlanes = def.cleavagePlanes.map((cp) => ({
+        ...cp,
         phase: 'idle',
         obstacleTimer: 0,
         obstacleRef: null,
-      },
-    ];
+      }));
+    } else {
+      state.cleavagePlanes = def.sandbox ? [] : [
+        {
+          x: clamp(def.core.x + 210, 260, WORLD_W - 280),
+          y: clamp(def.core.y - 40, 180, 440),
+          w: 22,
+          h: 120,
+          cycle: 9.0,
+          timer: 2.5,
+          phase: 'idle', // 'idle' | 'cracking' | 'shattered'
+          obstacleTimer: 0,
+          obstacleRef: null,
+        },
+        {
+          x: clamp(def.crucible.x - 190, 320, WORLD_W - 220),
+          y: clamp(def.crucible.y - 60, 160, 430),
+          w: 22,
+          h: 110,
+          cycle: 10.5,
+          timer: 6.2,
+          phase: 'idle',
+          obstacleTimer: 0,
+          obstacleRef: null,
+        },
+      ];
+    }
 
     // UI sync
     ui.levelSelect.value = String(safeIdx);
