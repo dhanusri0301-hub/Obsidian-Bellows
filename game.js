@@ -269,6 +269,7 @@
     levelSelect: document.getElementById('level-select'),
     levelTip: document.getElementById('level-tip'),
     btnRestart: document.getElementById('btn-restart'),
+    btnHudNext: document.getElementById('btn-hud-next'),
     btnAudio: document.getElementById('btn-audio'),
     btnFullscreen: document.getElementById('btn-fullscreen'),
     btnTitleFullscreen: document.getElementById('btn-title-fullscreen'),
@@ -5307,6 +5308,11 @@
   ui.btnRestart.addEventListener('click', () => {
     audio.unlock();
     loadLevel(state.levelIdx);
+  });
+
+  ui.btnHudNext?.addEventListener('click', () => {
+    audio.unlock();
+    loadLevel((state.levelIdx + 1) % LEVELS.length);
   });
 
   function toggleTutorial(forceState) {
