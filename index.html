@@ -198,6 +198,32 @@
       </div>
     </section>
 
+    <!-- Failure / Time Expired Overlay -->
+    <section id="overlay-lose" class="modal-overlay hidden" aria-live="polite">
+      <div class="modal-card compact">
+        <p class="win-eyebrow" style="color:#ff8080;">Drifting Fog Overwhelmed the Forge</p>
+        <h2 style="background:linear-gradient(180deg,#fff,#ff8c6b);-webkit-background-clip:text;background-clip:text;color:transparent;">Time Expired</h2>
+        <p class="modal-desc">Maintain all linked hearths above their target temperature before the countdown reaches zero.</p>
+        <div class="stats-row">
+          <div class="stat-box">
+            <span class="stat-label">Hearths</span>
+            <span id="lose-hearths" class="stat-num">0/2</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Blasts</span>
+            <span id="lose-blasts" class="stat-num">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Limit</span>
+            <span id="lose-limit" class="stat-num">75s</span>
+          </div>
+        </div>
+        <div class="modal-buttons">
+          <button id="btn-lose-retry" class="primary-btn" type="button">Try Again ↻</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Pause Overlay -->
     <section id="overlay-pause" class="modal-overlay hidden">
       <div class="modal-card compact">

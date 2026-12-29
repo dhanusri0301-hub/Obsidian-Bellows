@@ -277,7 +277,12 @@
     btnClearSandbox: document.getElementById('btn-clear-sandbox'),
     overlayStart: document.getElementById('overlay-start'),
     overlayWin: document.getElementById('overlay-win'),
+    overlayLose: document.getElementById('overlay-lose'),
     overlayPause: document.getElementById('overlay-pause'),
+    loseHearths: document.getElementById('lose-hearths'),
+    loseBlasts: document.getElementById('lose-blasts'),
+    loseLimit: document.getElementById('lose-limit'),
+    btnLoseRetry: document.getElementById('btn-lose-retry'),
     btnStart: document.getElementById('btn-start'),
     btnSandboxStart: document.getElementById('btn-sandbox-start'),
     winTitle: document.getElementById('win-title'),
@@ -1183,6 +1188,7 @@
     }
     state.linkedHearthsMet = 0;
     state.allHearthsLinked = false;
+    state.hearthHoldTimer = 0;
 
     // Periodic shattering glass cleavage planes (crack → shatter → temp shard obstacle)
     if (Array.isArray(def.cleavagePlanes) && def.cleavagePlanes.length > 0) {
@@ -1237,6 +1243,7 @@
       state.mode = 'playing';
       ui.overlayStart.classList.add('hidden');
       ui.overlayWin.classList.add('hidden');
+      ui.overlayLose?.classList.add('hidden');
       ui.overlayPause.classList.add('hidden');
       ui.hudBar.classList.remove('is-title-hidden');
       ui.hintBanner.classList.remove('is-title-hidden');
@@ -4265,6 +4272,20 @@
     }
     state.allHearthsLinked = allMet;
 
+    // Victory hold: maintain all linked hearths at target temperature for 5.0 seconds
+    const def = LEVELS[state.levelIdx];
+    const HOLD_TARGET = 5.0;
+    if (state.mode === 'playing' && !def.sandbox) {
+      if (allMet) {
+        state.hearthHoldTimer = (state.hearthHoldTimer || 0) + dt;
+        if (state.hearthHoldTimer >= HOLD_TARGET) {
+          triggerLevelWin();
+        }
+      } else {
+        state.hearthHoldTimer = Math.max(0, (state.hearthHoldTimer || 0) - dt * 1.5);
+      }
+    }
+
     // Keep Crucible ambient glow linked to its main hearth temperature
     const main = getMainHearth();
     if (main && state.crucible) {
@@ -5309,6 +5330,23 @@
   });
   ui.btnResume.addEventListener('click', () => togglePause(false));
   ui.btnPauseRestart.addEventListener('click', () => loadLevel(state.levelIdx));
+  function triggerLevelLose() {
+    if (state.mode !== 'playing') return;
+    state.mode = 'lose';
+    audio.setInhaleActive(false);
+    state.charge.active = false;
+    audio.playSizzle();
+    if (ui.loseHearths) ui.loseHearths.textContent = `${state.linkedHearthsMet || 0}/${state.hearths.length}`;
+    if (ui.loseBlasts) ui.loseBlasts.textContent = String(state.blasts);
+    if (ui.loseLimit) ui.loseLimit.textContent = `${state.timeLimit}s`;
+    ui.overlayLose?.classList.remove('hidden');
+  }
+
+  ui.btnLoseRetry?.addEventListener('click', () => {
+    audio.unlock();
+    loadLevel(state.levelIdx);
+  });
+
   ui.btnReplay.addEventListener('click', () => loadLevel(state.levelIdx));
   ui.btnNext.addEventListener('click', () => {
     const next = (state.levelIdx + 1) % LEVELS.length;
@@ -5351,8 +5389,7 @@
         }
 
         if (state.timeLeft <= 0) {
-          loadLevel(state.levelIdx);
-          spawnFloatText(WORLD_W * 0.5, 160, 'FOG CONSUMED — RESET!', '#ff8080');
+          triggerLevelLose();
           requestAnimationFrame(tick);
           return;
         }
@@ -5410,9 +5447,17 @@
       if (ui.hearthsReadout && state.hearths.length > 0) {
         const met = state.linkedHearthsMet || 0;
         const total = state.hearths.length;
-        ui.hearthsReadout.textContent = `${met}/${total}`;
-        if (ui.objectiveFill) {
-          ui.objectiveFill.style.width = `${Math.round((met / total) * 100)}%`;
+        const hold = state.hearthHoldTimer || 0;
+        if (state.allHearthsLinked && hold > 0 && !LEVELS[state.levelIdx].sandbox) {
+          ui.hearthsReadout.textContent = `${Math.max(0, 5.0 - hold).toFixed(1)}s`;
+          if (ui.objectiveFill) {
+            ui.objectiveFill.style.width = `${Math.round(clamp(hold / 5.0, 0, 1) * 100)}%`;
+          }
+        } else {
+          ui.hearthsReadout.textContent = `${met}/${total}`;
+          if (ui.objectiveFill) {
+            ui.objectiveFill.style.width = `${Math.round((met / total) * 100)}%`;
+          }
         }
         if (ui.hearthsPill) {
           ui.hearthsPill.classList.toggle('is-all-lit', Boolean(state.allHearthsLinked));
